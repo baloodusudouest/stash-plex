@@ -42,8 +42,11 @@ Ne publiez pas le port vers Internet.
 **Avant de changer l'agent d'une bibliothèque existante** : sauvegardez la base de Plex et vérifiez que la sauvegarde se restaure. Plex refait toutes les correspondances.
 
 ### 3. Stash (PlexSync 2)
-1. Copier le dossier `plugin/PlexSync/` dans le dossier `plugins` de la configuration de Stash.
-2. Réglages › Plugins › *Recharger*, puis remplir **Adresse de stash-plex** et **Jeton de stash-plex**.
+1. Désinstaller l'ancien « Plex Sync » s'il est présent (même identifiant `PlexSync`).
+2. Réglages › Plugins › *Available Plugins* › **Add source** : nom au choix, adresse
+   `https://raw.githubusercontent.com/baloodusudouest/stash-plex/index/index.yml`, puis installer « Plex Sync (stash-plex) ».
+   (À la main : copier le dossier `plugin/PlexSync/` dans le dossier `plugins` de Stash, puis *Recharger*.)
+3. Remplir **Adresse de stash-plex** et **Jeton de stash-plex** dans les réglages du plugin.
 
 PlexSync n'écrit rien dans Stash : il prévient seulement stash-plex, qui retrouve l'élément dans Plex et demande sa relecture.
 
