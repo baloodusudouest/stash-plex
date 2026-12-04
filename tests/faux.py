@@ -110,10 +110,13 @@ class FauxPlex:
         self.refresh_404_une_fois: set[str] = set()
         self.affiches: dict[str, list[dict]] = {}      # clé Plex → affiches (ratingKey, selected)
         self.collections: dict[str, str] = {}          # titre de collection → clé Plex (créées par le faux Plex)
+        self.fichiers: dict[str, bytes] = {}           # chemin → image servie (clé « key » d'une affiche)
 
     def __call__(self, requete: httpx.Request) -> httpx.Response:
         chemin, params = requete.url.path, dict(requete.url.params)
         self.appels.append((requete.method, chemin, params))
+        if requete.method == "GET" and chemin in self.fichiers:
+            return httpx.Response(200, content=self.fichiers[chemin], headers={"content-type": "image/jpeg"})
         if chemin == "/library/sections":
             return httpx.Response(200, json={"MediaContainer": {"Directory": [
                 {"key": "3", "type": "movie"}, {"key": "4", "type": "artist"}]}})

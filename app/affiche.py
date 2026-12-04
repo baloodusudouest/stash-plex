@@ -8,6 +8,8 @@ import io
 from PIL import Image, ImageEnhance, ImageFilter
 
 LARGEUR, HAUTEUR = 1000, 1500
+VERSION = 2                       # dessin de l'affiche (1 = bandes noires, 2 = fond flou)
+MARQUE = b"stash-plex affiche v"  # commentaire JPEG : reconnaître nos propres affiches dans Plex
 FLOU = 40           # rayon du flou gaussien du fond
 ASSOMBRI = 0.55     # luminosité du fond (1 = inchangée) : l'image du milieu ressort
 
@@ -33,5 +35,32 @@ def affiche(image: bytes) -> bytes:
     devant = source.resize(taille, Image.LANCZOS)
     fond.paste(devant, ((LARGEUR - taille[0]) // 2, (HAUTEUR - taille[1]) // 2))
     sortie = io.BytesIO()
-    fond.save(sortie, "JPEG", quality=88)
+    fond.save(sortie, "JPEG", quality=88, comment=MARQUE + str(VERSION).encode())
     return sortie.getvalue()
+
+
+def version_affiche(image: bytes) -> int | None:
+    """Version d'une affiche faite par stash-plex, ou None si elle n'est pas de nous (posée à la main, autre agent).
+
+    Les affiches de la 0.1 n'ont pas de marque : on les reconnaît à leur taille exacte (1000 × 1500) et à leurs
+    quatre coins noirs (bandes au-dessus et au-dessous de la capture)."""
+    try:
+        with Image.open(io.BytesIO(image)) as im:
+            commentaire = im.info.get("comment") or b""
+            if isinstance(commentaire, str):
+                commentaire = commentaire.encode()
+            if commentaire.startswith(MARQUE):
+                try:
+                    return int(commentaire[len(MARQUE):].decode() or 0)
+                except ValueError:
+                    return None
+            if im.size != (LARGEUR, HAUTEUR):
+                return None
+            rgb = im.convert("RGB")
+            coins = [rgb.getpixel(p) for p in ((3, 3), (LARGEUR - 4, 3), (3, HAUTEUR - 4), (LARGEUR - 4, HAUTEUR - 4))]
+            milieu = rgb.getpixel((LARGEUR // 2, HAUTEUR // 2))
+            if all(sum(c) <= 24 for c in coins) and sum(milieu) > 24:
+                return 1
+    except Exception:
+        return None
+    return None
