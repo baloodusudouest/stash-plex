@@ -49,7 +49,7 @@ def test_fiche(client):
     assert roles == {"Personne Sept": "https://cdn.test/a-7.jpg",   # StashDB d'abord, photo en hauteur
                      "Personne Huit": "https://cdn.test/b-8.jpg",   # sinon l'autre stash-box
                      "Personne Neuf": None}                         # aucun lien : pas de photo
-    assert m["thumb"] == "http://agent.test/stash/scene/1/affiche?v=3"
+    assert m["thumb"] == "http://agent.test/stash/scene/1/affiche?v=4"
     assert app.state.travaux.taille == 1                       # pose des collections programmée
 
 

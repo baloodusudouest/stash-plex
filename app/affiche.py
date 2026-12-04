@@ -8,7 +8,7 @@ import io
 from PIL import Image, ImageDraw, ImageEnhance, ImageFilter, ImageStat
 
 LARGEUR, HAUTEUR = 1000, 1500
-VERSION = 3                       # dessin de l'affiche (1 = bandes noires, 2 = fond flou, 3 = + logos)
+VERSION = 4                       # dessin de l'affiche (1 = bandes noires, 2 = fond flou, 3 = + logos, 4 = + logos SVG)
 MARQUE = b"stash-plex affiche v"  # commentaire JPEG : reconnaître nos propres affiches dans Plex
 FLOU = 40           # rayon du flou gaussien du fond
 ASSOMBRI = 0.55     # luminosité du fond (1 = inchangée) : l'image du milieu ressort
@@ -27,9 +27,25 @@ LOGO_LARGEUR = 520    # place maximale d'un logo dans sa bande
 LOGO_REMPLISSAGE = 0.32
 
 
+def _svg_en_png(octets: bytes) -> bytes | None:
+    """Beaucoup de logos de studios (StashDB) sont en SVG, que Pillow ne lit pas : rendu par resvg (sans dépendance
+    système). Vu sur une vraie installation le 05/12/2026."""
+    try:
+        import resvg_py
+        rendu = resvg_py.svg_to_bytes(svg_string=octets.decode("utf-8", "replace"), width=LOGO_LARGEUR * 2)
+        return bytes(rendu)
+    except Exception:
+        return None
+
+
 def _ouvrir_logo(octets: bytes | None) -> Image.Image | None:
     if not octets:
         return None
+    debut = octets[:300].lstrip().lower()
+    if debut.startswith(b"<?xml") or debut.startswith(b"<svg") or b"<svg" in debut:
+        octets = _svg_en_png(octets)
+        if not octets:
+            return None
     try:
         with Image.open(io.BytesIO(octets)) as im:
             logo = im.convert("RGBA")

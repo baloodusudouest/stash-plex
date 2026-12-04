@@ -154,6 +154,12 @@ def creer_app(reglages: Reglages | None = None, stash: Stash | None = None, plex
         travaux.actualiser(str(scene_id))
         return {"ok": True, "scene": scene_id, "dans": reglages.delai_regroupement}
 
+    @app.post("/stash/affiches/revoir", status_code=202)
+    def revoir_affiches(x_stash_plex_jeton: str | None = Header(default=None)):
+        """Après un changement de dessin : revoit toutes les affiches sans attendre Plex (une par seconde)."""
+        _verifier_jeton(x_stash_plex_jeton)
+        return {"ok": True, "scenes": travaux.revoir_affiches()}
+
     # -- suivi --------------------------------------------------------------------------------------------
     @app.get("/health")
     def sante():

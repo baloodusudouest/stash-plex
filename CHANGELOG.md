@@ -1,5 +1,9 @@
 # Changements
 
+## 0.5.1 — 05/12/2026
+- Logos en SVG (cas courant des studios venus de StashDB, vu sur une vraie installation) : dessinés par resvg (`resvg-py`, sans dépendance système). Dessin d'affiche version 4.
+- `POST /stash/affiches/revoir` (jeton) : revoit l'affiche de toutes les scènes connues de Plex, une par seconde, sans attendre une actualisation de Plex (sa file peut rester bloquée par le scan d'une autre bibliothèque).
+
 ## 0.5.0 — 05/12/2026
 - Affiche des scènes : logo du réseau (studio parent) dans la bande du haut, logo du site (studio) dans celle du bas ; un logo sombre reçoit une pastille claire ; logos lus dans Stash (image par défaut et SVG ignorés). Une couverture déjà en hauteur (film entier) remplit le cadre, sans logo.
 - Dessin d'affiche version 3 : les affiches 2 (fond flou seul) envoyées par stash-plex sont remplacées ; adresse `?v=3`.

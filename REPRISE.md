@@ -9,7 +9,7 @@
 - Une actualisation passe par l'agent de la bibliothèque, pas par celui de la correspondance.
 
 ## État au 04/12/2026 (0.1.0)
-- Code et tests (52, sans réseau) faits ; dossier et arbitrages dans le projet Claude (`claude/stash-plex-dossier.md`, `claude/stash-plex-conseil.md`).
+- Code et tests (54, sans réseau) faits ; dossier et arbitrages dans le projet Claude (`claude/stash-plex-dossier.md`, `claude/stash-plex-conseil.md`).
 - **Jamais essayé sur un vrai Plex ni un vrai Stash.**
 
 ## Inconnues à lever sur la vraie installation (dans cet ordre)

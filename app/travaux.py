@@ -68,6 +68,18 @@ class Travaux:
         with self._verrou:
             self.en_attente[("affiche", scene_id)] = (time.monotonic() + delai, 0)
 
+    def revoir_affiches(self, ecart: float = 1.0) -> int:
+        """Revoit l'affiche de toutes les scènes connues de Plex, sans attendre une actualisation de Plex
+        (sa file peut être bloquée longtemps par une autre bibliothèque) : nos anciennes affiches sont remplacées."""
+        if not self.plex:
+            return 0
+        scenes = list(self.plex.index)
+        depart = time.monotonic()
+        with self._verrou:
+            for n, sid in enumerate(scenes):
+                self.en_attente.setdefault(("revoir", sid), (depart + n * ecart, 0))
+        return len(scenes)
+
     @property
     def taille(self) -> int:
         return len(self.en_attente)
@@ -85,6 +97,8 @@ class Travaux:
                     self._actualiser(sid)
                 elif nature == "affiche":
                     self._affiche(sid, envoyer=False)
+                elif nature == "revoir":
+                    self._affiche(sid, envoyer=True)
                 elif nature == "jaquette":
                     self._jaquette(sid, essai)
                 else:
