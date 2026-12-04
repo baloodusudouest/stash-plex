@@ -1,0 +1,161 @@
+"""Application FastAPI : fournisseur de métadonnées Plex + porte de PlexSync."""
+
+from __future__ import annotations
+
+import hmac
+import logging
+import threading
+from contextlib import asynccontextmanager
+
+from fastapi import FastAPI, Header, HTTPException, Request, Response
+
+from . import __version__
+from .affiche import affiche
+from .config import IDENTIFIANT, Reglages
+from .fiche import conteneur, fiche, scene_de_cle
+from .plex import Plex
+from .stash import Stash, StashInjoignable
+from .travaux import Etat, Travaux
+
+logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
+journal = logging.getLogger("stash-plex")
+
+
+def _nom_fichier(chemin: str) -> str:
+    return (chemin or "").replace("\\", "/").rsplit("/", 1)[-1]
+
+
+def creer_app(reglages: Reglages | None = None, stash: Stash | None = None, plex: Plex | None = None,
+              fil_de_fond: bool = True) -> FastAPI:
+    reglages = reglages or Reglages.depuis_environnement()
+    stash = stash or Stash(reglages.stash_url, reglages.stash_cle, cache_secondes=reglages.cache_secondes)
+    if plex is None and reglages.plex_actif:
+        plex = Plex(reglages.plex_url, reglages.plex_jeton, reglages.lecture_seule)
+    etat = Etat()
+    travaux = Travaux(reglages, stash, plex, etat)
+
+    def _index_au_demarrage() -> None:
+        try:
+            plex.construire_index()
+        except Exception as e:
+            etat.erreur(f"index Plex au démarrage : {e}")
+
+    @asynccontextmanager
+    async def vie(_app: FastAPI):
+        if fil_de_fond:
+            if plex:
+                threading.Thread(target=_index_au_demarrage, daemon=True).start()
+            travaux.demarrer()
+        yield
+        travaux.arreter()
+
+    app = FastAPI(title="stash-plex", version=__version__, lifespan=vie, docs_url=None, redoc_url=None)
+    app.state.travaux, app.state.etat, app.state.plex = travaux, etat, plex
+
+    def _verifier_jeton(jeton: str | None) -> None:
+        if not reglages.jeton or not jeton or not hmac.compare_digest(jeton.encode(), reglages.jeton.encode()):
+            raise HTTPException(status_code=403, detail="jeton refusé")
+
+    # -- Plex : déclaration du fournisseur ----------------------------------------------------
+    @app.get("/")
+    def declaration():
+        return {"MediaProvider": {
+            "identifier": IDENTIFIANT,
+            "title": "Stash (stash-plex)",
+            "version": __version__,
+            "Types": [{"type": 1, "Scheme": [{"scheme": IDENTIFIANT}]}],
+            "Feature": [{"type": "metadata", "key": "/library/metadata"},
+                        {"type": "match", "key": "/library/metadata/matches"}],
+        }}
+
+    # -- Plex : correspondance ------------------------------------------------------------------
+    @app.post("/library/metadata/matches")
+    async def correspondance(request: Request):
+        try:
+            corps = await request.json()
+        except ValueError:
+            corps = {}
+        nom = _nom_fichier(corps.get("filename") or "")
+        if not nom:
+            return conteneur([])
+        try:
+            scenes = stash.scenes_par_nom(nom)
+        except StashInjoignable as e:
+            etat.erreur(f"correspondance : Stash injoignable ({e})")
+            raise HTTPException(status_code=503, detail="Stash injoignable")
+        if len(scenes) != 1:
+            etat.douteuse(f"{len(scenes)} scène(s) pour le fichier « {nom} »")
+            return conteneur([])
+        m = fiche(scenes[0], reglages)
+        for element in (corps.get("excludeElements") or "").split(","):
+            m.pop(element.strip(), None)
+        return conteneur([m])
+
+    # -- Plex : fiche ------------------------------------------------------------------------------
+    @app.get("/library/metadata/{rating_key}")
+    def metadonnees(rating_key: str):
+        sid = scene_de_cle(rating_key)
+        if sid is None:
+            raise HTTPException(status_code=404, detail="clé inconnue")
+        try:
+            scene = stash.scene(sid)
+        except StashInjoignable as e:
+            etat.erreur(f"fiche {sid} : Stash injoignable ({e})")
+            raise HTTPException(status_code=503, detail="Stash injoignable")
+        if not scene:
+            raise HTTPException(status_code=404, detail="scène absente de Stash")
+        etat.fiches_servies += 1
+        travaux.poser(sid)
+        return conteneur([fiche(scene, reglages)])
+
+    @app.get("/library/metadata/{rating_key}/extras")
+    def extras(rating_key: str):
+        return conteneur([])
+
+    # -- images (identifiants numériques seulement) -------------------------------------------------
+    def _capture(scene_id: int) -> bytes:
+        # Ces adresses ne servent que si STASH_PLEX_ADRESSE est remplie (images proposées à Plex) ;
+        # sinon elles restent fermées : personne sur le réseau ne lit les captures par ce biais.
+        if not reglages.adresse:
+            raise HTTPException(status_code=404, detail="images désactivées")
+        try:
+            scene = stash.scene(str(scene_id))
+            url = ((scene or {}).get("paths") or {}).get("screenshot")
+            if not url:
+                raise HTTPException(status_code=404, detail="pas de capture")
+            return stash.image(url)[0]
+        except StashInjoignable:
+            raise HTTPException(status_code=503, detail="Stash injoignable")
+
+    @app.get("/stash/scene/{scene_id}/capture")
+    def capture(scene_id: int):
+        return Response(_capture(scene_id), media_type="image/jpeg")
+
+    @app.get("/stash/scene/{scene_id}/affiche")
+    def affiche_2_3(scene_id: int):
+        return Response(affiche(_capture(scene_id)), media_type="image/jpeg")
+
+    # -- PlexSync -------------------------------------------------------------------------------------
+    @app.post("/stash/scene/{scene_id}/actualiser", status_code=202)
+    def actualiser(scene_id: int, x_stash_plex_jeton: str | None = Header(default=None)):
+        _verifier_jeton(x_stash_plex_jeton)
+        travaux.actualiser(str(scene_id))
+        return {"ok": True, "scene": scene_id, "dans": reglages.delai_regroupement}
+
+    # -- suivi --------------------------------------------------------------------------------------------
+    @app.get("/health")
+    def sante():
+        return {"ok": True, "version": __version__,
+                "scenes_indexees": len(plex.index) if plex else 0,
+                "file": travaux.taille, "fiches_servies": etat.fiches_servies, "erreurs": etat.erreurs}
+
+    @app.get("/status")
+    def statut(x_stash_plex_jeton: str | None = Header(default=None)):
+        _verifier_jeton(x_stash_plex_jeton)
+        return {"version": __version__, "lecture_seule": reglages.lecture_seule,
+                "plex_configure": bool(plex), "scenes_indexees": len(plex.index) if plex else 0,
+                "file": travaux.taille, "fiches_servies": etat.fiches_servies, "erreurs": etat.erreurs,
+                "derniere_erreur": etat.derniere_erreur, "correspondances_douteuses": list(etat.douteuses),
+                "ecritures": list(plex.ecritures[-50:]) if plex else []}
+
+    return app

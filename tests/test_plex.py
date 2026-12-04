@@ -1,0 +1,90 @@
+from tests.conftest import JETON, fabriquer
+
+
+def test_jeton_refuse_ou_vide(faux_stash, faux_plex):
+    _, c = fabriquer(faux_stash, faux_plex)
+    assert c.post("/stash/scene/1/actualiser").status_code == 403
+    assert c.post("/stash/scene/1/actualiser", headers={"X-Stash-Plex-Jeton": "faux"}).status_code == 403
+    assert c.get("/status").status_code == 403
+
+
+def test_jeton_vide_porte_fermee():
+    from fastapi.testclient import TestClient
+
+    from app.config import Reglages
+    from app.main import creer_app
+
+    vide = TestClient(creer_app(Reglages(stash_url="http://s", jeton=""), fil_de_fond=False))
+    assert vide.post("/stash/scene/1/actualiser", headers={"X-Stash-Plex-Jeton": ""}).status_code == 403
+    assert vide.post("/stash/scene/1/actualiser", headers={"X-Stash-Plex-Jeton": "x"}).status_code == 403
+
+
+def test_regroupement_une_seule_actualisation(client, faux_plex):
+    app, c = client
+    for _ in range(5):
+        assert c.post("/stash/scene/1/actualiser", headers={"X-Stash-Plex-Jeton": JETON}).status_code == 202
+    assert app.state.travaux.taille == 1
+    app.state.travaux.traiter_dus(float("inf"))
+    rafraichis = [a for a in faux_plex.appels if a[1].endswith("/refresh")]
+    assert rafraichis == [("PUT", "/library/metadata/101/refresh", {})]
+
+
+def test_index_reconstruit_sur_404(client, faux_plex):
+    app, c = client
+    plex = app.state.plex
+    plex.construire_index()
+    assert plex.index == {"1": ("101", "3"), "2": ("102", "3")}   # section musique et guid étranger ignorés
+    faux_plex.refresh_404_une_fois.add("101")
+    assert plex.actualiser("1") is True
+    assert [a[1] for a in faux_plex.appels if a[1].endswith("/refresh")] == [
+        "/library/metadata/101/refresh", "/library/metadata/101/refresh"]
+
+
+def test_scene_absente_de_plex(client, faux_plex):
+    app, c = client
+    c.post("/stash/scene/2000/actualiser", headers={"X-Stash-Plex-Jeton": JETON})
+    app.state.travaux.traiter_dus(float("inf"))
+    assert not [a for a in faux_plex.appels if a[1].endswith("/refresh")]
+    assert app.state.etat.douteuses
+
+
+def test_pose_collections_et_affiche(client, faux_plex):
+    app, c = client
+    app.state.plex.construire_index()          # fait au démarrage dans la vraie appli
+    c.get("/library/metadata/stash-1")
+    app.state.travaux.traiter_dus(float("inf"))
+    put = [a for a in faux_plex.ecritures() if a[0] == "PUT"][0]
+    assert put[1] == "/library/sections/3/all"
+    assert put[2]["id"] == "101" and put[2]["collection.locked"] == "1"
+    noms = [v for k, v in sorted(put[2].items()) if k.startswith("collection[")]
+    assert noms == ["Site: Site Test", "Studio: Réseau Test", "Performer: Personne Sept", "Tag Deux"]
+    assert [a[1] for a in faux_plex.ecritures() if a[0] == "POST"] == ["/library/metadata/101/posters"]
+    # deuxième fiche servie : collections re-posées, affiche pas renvoyée
+    c.get("/library/metadata/stash-1")
+    app.state.travaux.traiter_dus(float("inf"))
+    assert len([a for a in faux_plex.ecritures() if a[1].endswith("/posters")]) == 1
+
+
+def test_lecture_seule_n_ecrit_rien(faux_stash, faux_plex):
+    app, c = fabriquer(faux_stash, faux_plex, lecture_seule=True)
+    c.get("/library/metadata/stash-1")
+    c.post("/stash/scene/1/actualiser", headers={"X-Stash-Plex-Jeton": JETON})
+    app.state.travaux.traiter_dus(float("inf"))
+    assert faux_plex.ecritures() == []
+    assert any("lecture seule" in e for e in app.state.plex.ecritures)
+
+
+def test_nouvel_element_reessaye_plus_tard(faux_stash):
+    from tests.faux import FauxPlex
+    plex_vide = FauxPlex({})
+    app, c = fabriquer(faux_stash, plex_vide)
+    c.get("/library/metadata/stash-1")
+    app.state.travaux.traiter_dus(float("inf"))
+    assert plex_vide.ecritures() == []
+    assert app.state.travaux.taille == 1      # nouvel essai programmé
+
+
+def test_status(client):
+    _, c = client
+    corps = c.get("/status", headers={"X-Stash-Plex-Jeton": JETON}).json()
+    assert {"correspondances_douteuses", "derniere_erreur", "file", "ecritures"} <= set(corps)

@@ -1,0 +1,17 @@
+# Exemple : remplacer les valeurs entre chevrons, ou les passer par un fichier .env.
+services:
+  stash-plex:
+    image: ghcr.io/baloodusudouest/stash-plex:latest
+    container_name: stash-plex
+    ports:
+      - "8108:8108"                    # réseau local seulement : ne pas rediriger ce port vers Internet
+    environment:
+      - TZ=Europe/Paris
+      - STASH_PLEX_STASH_URL=<http://adresse-de-stash:9999>
+      - STASH_PLEX_STASH_CLE=<clé API de Stash, vide si pas d'authentification>
+      - STASH_PLEX_PLEX_URL=<http://adresse-de-plex:32400>
+      - STASH_PLEX_PLEX_JETON=<X-Plex-Token>
+      - STASH_PLEX_ADRESSE=<http://adresse-de-stash-plex:8108>
+      - STASH_PLEX_JETON=<long jeton aléatoire, le même dans le plugin PlexSync>
+      - STASH_PLEX_LECTURE_SEULE=0
+    restart: unless-stopped

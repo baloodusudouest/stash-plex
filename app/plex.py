@@ -1,0 +1,130 @@
+"""Client de l'API locale de Plex : index scène → élément, affiche, collections, actualisation."""
+
+from __future__ import annotations
+
+import logging
+import threading
+import time
+
+import httpx
+
+from .config import IDENTIFIANT
+from .fiche import scene_de_cle
+
+journal = logging.getLogger("stash-plex.plex")
+TAILLE_PAGE = 500
+
+
+class Plex:
+    def __init__(self, url: str, jeton: str, lecture_seule: bool = False, client: httpx.Client | None = None):
+        self.url = url.rstrip("/")
+        self.jeton = jeton
+        self.lecture_seule = lecture_seule
+        self.client = client or httpx.Client(timeout=30)
+        self.index: dict[str, tuple[str, str]] = {}   # scène Stash → (clé Plex, section)
+        self.index_construit_a: float = 0.0
+        self.ecritures: list[str] = []                # journal des écritures (100 dernières)
+        self._verrou = threading.Lock()
+
+    # -- bas niveau -----------------------------------------------------------------
+    def _entetes(self, extra: dict | None = None) -> dict[str, str]:
+        h = {"X-Plex-Token": self.jeton, "Accept": "application/json"}
+        h.update(extra or {})
+        return h
+
+    def _get(self, chemin: str, params: dict | None = None, entetes: dict | None = None) -> dict:
+        r = self.client.get(f"{self.url}{chemin}", params=params, headers=self._entetes(entetes))
+        r.raise_for_status()
+        return r.json().get("MediaContainer") or {}
+
+    def _noter(self, texte: str) -> None:
+        self.ecritures.append(f"{time.strftime('%Y-%m-%d %H:%M:%S')} {texte}")
+        del self.ecritures[:-100]
+        journal.info(texte)
+
+    # -- index ------------------------------------------------------------------------
+    def construire_index(self) -> int:
+        nouvel: dict[str, tuple[str, str]] = {}
+        sections = self._get("/library/sections").get("Directory") or []
+        for s in sections:
+            if s.get("type") != "movie":
+                continue
+            debut = 0
+            while True:
+                mc = self._get(f"/library/sections/{s['key']}/all", {"type": 1, "includeGuids": 1},
+                               {"X-Plex-Container-Start": str(debut), "X-Plex-Container-Size": str(TAILLE_PAGE)})
+                elements = mc.get("Metadata") or []
+                for e in elements:
+                    guids = [e.get("guid") or ""] + [g.get("id", "") for g in e.get("Guid") or []]
+                    for g in guids:
+                        if g.startswith(IDENTIFIANT + "://"):
+                            sid = scene_de_cle(g.rsplit("/", 1)[-1])
+                            if sid:
+                                nouvel[sid] = (str(e["ratingKey"]), str(s["key"]))
+                if len(elements) < TAILLE_PAGE:
+                    break
+                debut += TAILLE_PAGE
+        with self._verrou:
+            self.index = nouvel
+            self.index_construit_a = time.time()
+        journal.info("index Plex : %d scènes", len(nouvel))
+        return len(nouvel)
+
+    def element(self, scene_id: str, reconstruire: bool = True, force: bool = False) -> tuple[str, str] | None:
+        """Élément Plex d'une scène. L'index n'est reconstruit qu'une fois par minute au plus
+        (sinon une bibliothèque entière qui se réapparie relirait tout Plex à chaque élément)."""
+        e = self.index.get(scene_id)
+        if e is None and reconstruire and (force or time.time() - self.index_construit_a > 60):
+            self.construire_index()
+            e = self.index.get(scene_id)
+        return e
+
+    # -- écritures ----------------------------------------------------------------------
+    def actualiser(self, scene_id: str) -> bool:
+        """Demande à Plex de relire la fiche ; un seul nouvel essai après reconstruction de l'index."""
+        for essai in range(2):
+            e = self.element(scene_id, reconstruire=True, force=essai > 0)
+            if e is None:
+                return False
+            if self.lecture_seule:
+                self._noter(f"[lecture seule] actualisation de la scène {scene_id} non envoyée")
+                return True
+            r = self.client.put(f"{self.url}/library/metadata/{e[0]}/refresh", headers=self._entetes())
+            if r.status_code == 404 and essai == 0:
+                self.index.pop(scene_id, None)
+                continue
+            r.raise_for_status()
+            self._noter(f"actualisation de la scène {scene_id} (élément {e[0]})")
+            return True
+        return False
+
+    def poser_collections(self, scene_id: str, noms: list[str]) -> bool:
+        """Ajoute les collections (sans retirer celles posées à la main) et verrouille le champ."""
+        if not noms:
+            return True
+        e = self.element(scene_id, reconstruire=False)
+        if e is None:
+            return False
+        if self.lecture_seule:
+            self._noter(f"[lecture seule] {len(noms)} collection(s) non posée(s) sur la scène {scene_id}")
+            return True
+        params: dict[str, str | int] = {"type": 1, "id": e[0], "collection.locked": 1}
+        for i, nom in enumerate(noms):
+            params[f"collection[{i}].tag.tag"] = nom
+        r = self.client.put(f"{self.url}/library/sections/{e[1]}/all", params=params, headers=self._entetes())
+        r.raise_for_status()
+        self._noter(f"{len(noms)} collection(s) posée(s) sur la scène {scene_id}")
+        return True
+
+    def envoyer_affiche(self, scene_id: str, image: bytes) -> bool:
+        e = self.element(scene_id, reconstruire=False)
+        if e is None:
+            return False
+        if self.lecture_seule:
+            self._noter(f"[lecture seule] affiche de la scène {scene_id} non envoyée")
+            return True
+        r = self.client.post(f"{self.url}/library/metadata/{e[0]}/posters", content=image,
+                             headers=self._entetes({"Content-Type": "image/jpeg"}))
+        r.raise_for_status()
+        self._noter(f"affiche envoyée pour la scène {scene_id}")
+        return True

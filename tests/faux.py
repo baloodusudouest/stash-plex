@@ -1,0 +1,96 @@
+"""Faux Stash et faux Plex (aucun réseau), écrits d'après les vraies réponses des API.
+
+Données inventées : aucun nom réel.
+"""
+
+from __future__ import annotations
+
+import io
+import json
+
+import httpx
+from PIL import Image
+
+from app.config import IDENTIFIANT
+
+
+def image_test() -> bytes:
+    sortie = io.BytesIO()
+    Image.new("RGB", (160, 90), (40, 80, 120)).save(sortie, "JPEG")
+    return sortie.getvalue()
+
+
+def scene(sid: str, nom: str, **autres) -> dict:
+    s = {
+        "id": sid, "code": "", "title": f"Titre {sid}", "date": "2024-05-06", "rating100": 80,
+        "details": "Résumé inventé.", "director": "", "created_at": "2024-05-07T10:00:00+02:00",
+        "organized": True, "paths": {"screenshot": f"http://stash.test/scene/{sid}/screenshot"},
+        "tags": [{"id": "1", "name": "Tag Un"}, {"id": "2", "name": "Tag Deux"}],
+        "studio": {"id": "10", "name": "Site Test", "parent_studio": {"id": "11", "name": "Réseau Test"}},
+        "performers": [{"id": "7", "name": "Personne Sept"}, {"id": "8", "name": "Personne Huit"}],
+        "files": [{"path": f"/donnees/{nom}", "basename": nom}],
+    }
+    s.update(autres)
+    return s
+
+
+class FauxStash:
+    def __init__(self, scenes: list[dict] | None = None):
+        self.scenes = scenes or []
+        self.requetes: list[str] = []
+        self.en_panne = False
+
+    def __call__(self, requete: httpx.Request) -> httpx.Response:
+        if self.en_panne:
+            return httpx.Response(502)
+        if requete.method == "GET":
+            return httpx.Response(200, content=image_test(), headers={"content-type": "image/jpeg"})
+        corps = json.loads(requete.content)
+        texte, var = corps["query"], corps.get("variables") or {}
+        self.requetes.append(texte)
+        if "findScenes" in texte:
+            valeur = var["f"]["path"]["value"]
+            trouves = [s for s in self.scenes if any(valeur in f["path"] for f in s["files"])]
+            return httpx.Response(200, json={"data": {"findScenes": {"scenes": trouves}}})
+        if "findScene(" in texte:
+            s = next((s for s in self.scenes if s["id"] == var["id"]), None)
+            return httpx.Response(200, json={"data": {"findScene": s}})
+        if "findPerformers" in texte:
+            return httpx.Response(200, json={"data": {"findPerformers": {"performers": [{"id": "7"}]}}})
+        if "findTags" in texte:
+            return httpx.Response(200, json={"data": {"findTags": {"tags": [{"id": "2"}]}}})
+        return httpx.Response(400, json={"errors": [{"message": "inconnu"}]})
+
+
+class FauxPlex:
+    def __init__(self, elements: dict[str, str] | None = None):
+        # clé Plex → identifiant de scène Stash
+        self.elements = elements or {}
+        self.appels: list[tuple[str, str, dict]] = []
+        self.refresh_404_une_fois: set[str] = set()
+
+    def __call__(self, requete: httpx.Request) -> httpx.Response:
+        chemin, params = requete.url.path, dict(requete.url.params)
+        self.appels.append((requete.method, chemin, params))
+        if chemin == "/library/sections":
+            return httpx.Response(200, json={"MediaContainer": {"Directory": [
+                {"key": "3", "type": "movie"}, {"key": "4", "type": "artist"}]}})
+        if chemin == "/library/sections/3/all" and requete.method == "GET":
+            debut = int(requete.headers.get("X-Plex-Container-Start", "0"))
+            meta = [{"ratingKey": k, "guid": f"{IDENTIFIANT}://movie/stash-{sid}"} for k, sid in self.elements.items()]
+            meta.append({"ratingKey": "999", "guid": "plex://movie/autre"})
+            return httpx.Response(200, json={"MediaContainer": {"Metadata": meta if debut == 0 else []}})
+        if chemin.endswith("/refresh"):
+            cle = chemin.split("/")[3]
+            if cle in self.refresh_404_une_fois:
+                self.refresh_404_une_fois.discard(cle)
+                return httpx.Response(404)
+            return httpx.Response(200)
+        if chemin == "/library/sections/3/all" and requete.method == "PUT":
+            return httpx.Response(200)
+        if chemin.endswith("/posters"):
+            return httpx.Response(200)
+        return httpx.Response(404)
+
+    def ecritures(self) -> list[tuple[str, str, dict]]:
+        return [a for a in self.appels if a[0] in ("PUT", "POST")]

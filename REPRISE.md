@@ -1,0 +1,23 @@
+# Reprise — stash-plex
+
+À lire en premier. La référence de l'installation réelle est le coffre « Maison » (privé), note « stash-plex ».
+
+## État au 04/12/2026 (0.1.0)
+- Code et tests (26, sans réseau) faits ; dossier et arbitrages dans le projet Claude (`claude/stash-plex-dossier.md`, `claude/stash-plex-conseil.md`).
+- **Jamais essayé sur un vrai Plex ni un vrai Stash.**
+
+## Inconnues à lever sur la vraie installation (dans cet ordre)
+1. Plex accepte le fournisseur et l'agent (Réglages › Agents de métadonnées).
+2. `GET /library/sections/<n>/all?includeGuids=1` renvoie bien le GUID `tv.plex.agents.custom.baloodusudouest.stash://movie/stash-<id>` (sinon l'index reste vide : `/health` montre `scenes_indexees: 0`).
+3. Une collection posée par l'API survit à « Actualiser les métadonnées » de l'élément.
+4. Le nom de fichier envoyé par Plex dans `filename` (chemin complet ou nom seul : les deux sont gérés).
+5. L'affiche envoyée par `POST /library/metadata/<clé>/posters` s'affiche.
+
+## Pièges connus
+- Plex n'accepte un fournisseur personnalisé que pour les types film, série, saison, épisode : pas de bibliothèque Musique.
+- La documentation des fournisseurs ne prévoit pas de champ Collection : d'où l'API locale.
+- Les images `thumb`/`art` doivent être publiques selon la documentation : celles de stash-plex (réseau local) peuvent ne pas s'afficher, l'affiche envoyée directement prend le relais.
+
+## Reste à faire
+- Retirer une collection quand un favori disparaît (aujourd'hui : jamais retirée).
+- Photos des performers (adresse publique exigée par Plex).
