@@ -10,7 +10,7 @@ Remplace l'ancien agent `StashPlexAgent.bundle`, qui repose sur le système d'ag
 - **Photos des performers** : Plex n'affiche que des images publiques ; stash-plex demande la photo aux stash-box configurées dans Stash (StashDB, puis ThePornDB) avec les clés de Stash. Un performer sans lien vers une stash-box reste sans photo.
 - **Affiche** : la capture de la scène, entière, au centre d'un fond flou tiré d'elle-même, au format 2:3 (Plex affiche les bibliothèques Films en hauteur), avec le logo du réseau en haut et celui du site en bas.
 - **Collections**, posées par l'API locale de Plex (champ verrouillé, jamais retirées) : `Site: <studio>`, `Studio: <studio parent ou studio>`, `Performer: <nom>` pour les performers **favoris** de Stash, `<nom>` pour les tags **favoris**.
-- **Films reconstitués** : les scènes « Titre Part 1 », « Titre Part 2 »… d'un même studio forment la collection `Film: Titre`, illustrée par la couverture du film entier s'il est dans le dossier `movies`, sinon par TMDB (titre identique seulement).
+- **Films reconstitués** : les scènes « Titre Part 1 », « Titre Part 2 »… d'un même studio forment la collection `Film: Titre`, illustrée par la couverture du film entier s'il est dans le dossier `movies`, sinon par TMDB (titre identique seulement). Le film entier rejoint la collection, en tête, suivi des parties dans l'ordre de leur numéro.
 - **Stash injoignable** : réponse 503 à Plex, jamais une fiche vide.
 - **Lecture seule vers Stash** : aucune mutation GraphQL.
 

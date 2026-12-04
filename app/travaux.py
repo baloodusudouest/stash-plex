@@ -10,7 +10,7 @@ from collections import deque
 from .affiche import VERSION as VERSION_AFFICHE
 from .affiche import affiche, version_affiche
 from .config import Reglages
-from .fiche import collections, normaliser, titre_de_base
+from .fiche import collections, normaliser, numero_partie, titre_de_base
 from .jaquettes import Jaquettes
 from .plex import Plex
 from .stash import Stash
@@ -47,6 +47,7 @@ class Travaux:
         self.jaquettes = jaquettes or Jaquettes(stash, reglages.tmdb_cle)
         self.films: dict[str, tuple[str, str, str]] = {}    # clé → (section, titre de la collection, base) à illustrer
         self.films_faits: set[str] = set()                   # collections déjà traitées (illustrées ou sans source)
+        self.ordres: dict[str, tuple[str, str]] = {}         # clé → (section, titre) des collections à ordonner
         self.en_attente: dict[tuple[str, str], tuple[float, int]] = {}   # (nature, scène) → (échéance, essai)
         self.affiches_envoyees: dict[str, str] = {}                      # scène → capture déjà envoyée
         self._verrou = threading.Lock()
@@ -101,6 +102,8 @@ class Travaux:
                     self._affiche(sid, envoyer=True)
                 elif nature == "jaquette":
                     self._jaquette(sid, essai)
+                elif nature == "ordre":
+                    self._ordonner(sid, essai)
                 else:
                     self._poser(sid, essai)
             except Exception as e:   # une scène en échec ne bloque pas les autres
@@ -131,20 +134,59 @@ class Travaux:
         if film:
             titre = self.reglages.prefixe_film + film
             cle = normaliser(titre)
+            section = self.plex.element(sid, reconstruire=False)[1]
+            self.ordres[cle] = (section, titre)
+            with self._verrou:                       # regroupé : l'ordre est posé une fois les éléments arrivés
+                self.en_attente[("ordre", cle)] = (time.monotonic() + 60.0, 0)
             if cle not in self.films_faits and cle not in self.films:
-                self.films[cle] = (self.plex.element(sid, reconstruire=False)[1], titre, film)
+                self.films[cle] = (section, titre, film)
                 with self._verrou:
                     self.en_attente[("jaquette", cle)] = (time.monotonic() + 30.0, 0)
         self._affiche(sid, envoyer=True, scene=scene)
         self.verifier_affiche(sid)
 
+    @staticmethod
+    def est_film_entier(scene: dict) -> bool:
+        return any("/movies/" in "/" + str(f.get("path") or "").lstrip("/") for f in scene.get("files") or [])
+
     def _film(self, scene: dict) -> str | None:
-        """Titre du film si la scène est une partie (« … Part N ») d'au moins deux parties du même studio."""
+        """Titre du film : partie (« … Part N ») d'au moins deux parties du même studio, ou film entier du dossier
+        « movies » dont les parties existent (au moins deux, tous studios : le studio du film peut différer)."""
+        if self.est_film_entier(scene):
+            titre = (scene.get("title") or "").strip()
+            if len(titre) >= 3 and titre_de_base(titre) is None and self.stash.parties(None, titre) >= 2:
+                return titre
+            return None
         base = titre_de_base(scene.get("title"))
         studio = (scene.get("studio") or {}).get("id")
         if not base or not studio:
             return None
         return base if self.stash.parties(str(studio), base) >= 2 else None
+
+    def _ordonner(self, cle: str, essai: int) -> None:
+        """Film entier en tête (position 0), puis les parties dans l'ordre de leur numéro (choix de Julien, 05/12/2026)."""
+        infos = self.ordres.get(cle)
+        if not infos or not self.plex:
+            return
+        section, titre = infos
+        collection = self.plex.collection(section, titre)
+        if collection is None:
+            if essai < 3:
+                with self._verrou:
+                    self.en_attente[("ordre", cle)] = (time.monotonic() + 60.0 * (essai + 1), essai + 1)
+            return
+        enfants = self.plex.enfants(str(collection["ratingKey"]))
+
+        def rang(e: dict) -> tuple:
+            fichiers = [p.get("file") or "" for m in e.get("Media") or [] for p in m.get("Part") or []]
+            entier = any("/movies/" in f for f in fichiers)
+            numero = numero_partie(e.get("title"))
+            return (0 if entier else 1, numero if numero is not None else 10**6, str(e.get("title") or ""))
+
+        actuel = [str(e["ratingKey"]) for e in enfants]
+        voulu = [str(e["ratingKey"]) for e in sorted(enfants, key=rang)]
+        if voulu != actuel or str(collection.get("collectionSort")) != "2":
+            self.plex.ordonner_collection(str(collection["ratingKey"]), voulu, titre)
 
     def _jaquette(self, cle: str, essai: int) -> None:
         infos = self.films.get(cle)
