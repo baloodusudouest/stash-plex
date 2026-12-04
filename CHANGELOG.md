@@ -1,5 +1,8 @@
 # Changements
 
+## 0.7.1 — 05/12/2026
+- Affiche : plus d'image de fond (`art`) dans la fiche ; vu sur une vraie installation, Plex prenait cette capture en paysage pour affiche (tronquée). Une affiche en paysage venue du fournisseur et choisie par Plex est remplacée par celle de stash-plex ; l'affiche envoyée par stash-plex passe avant celle téléchargée chez le fournisseur.
+
 ## 0.7.0 — 05/12/2026
 - Collections des performers favoris : leur photo en pochette (celle de Stash, sinon celle de leur stash-box), mise au format 2:3 ; une seule fois par collection ; une pochette posée à la main est respectée.
 

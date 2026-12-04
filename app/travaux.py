@@ -2,10 +2,13 @@
 
 from __future__ import annotations
 
+import io
 import logging
 import threading
 import time
 from collections import deque
+
+from PIL import Image
 
 from .affiche import VERSION as VERSION_AFFICHE
 from .affiche import affiche, version_affiche
@@ -266,20 +269,31 @@ class Travaux:
             return
         choisie = next((a for a in affiches if str(a.get("selected")) in ("1", "True", "true")), None)
         if choisie is not None:
-            if not self._ancienne_des_notres(choisie):
+            if not (self._ancienne_des_notres(choisie) or self._paysage_du_fournisseur(choisie)):
                 return                               # choisie par Plex ou à la main : on n'y touche pas
             if envoyer:                              # notre ancien dessin : on envoie le nouveau à la place
                 self._envoyer_et_choisir(sid, scene, force=True)
             return
         adresses = [str(a.get("ratingKey") or "") for a in affiches]
-        # D'abord l'affiche que Plex a téléchargée chez le fournisseur (même dessin, aucun envoi), puis l'envoyée.
-        choix = next((u for u in adresses if u.startswith("metadata://")), None) \
-            or next((u for u in adresses if u.startswith("upload://")), None)
+        # L'affiche envoyée par stash-plex d'abord, puis celle téléchargée chez le fournisseur si elle est en hauteur.
+        choix = next((u for u in adresses if u.startswith("upload://")), None) \
+            or next((str(a.get("ratingKey")) for a in affiches if str(a.get("ratingKey") or "").startswith("metadata://")
+                     and not self._paysage_du_fournisseur(a)), None)
         if choix is None and envoyer:
             self._envoyer_et_choisir(sid, scene)
             return
         if choix:
             self.plex.choisir_affiche(sid, choix)
+
+    def _paysage_du_fournisseur(self, affiche_plex: dict) -> bool:
+        """Vrai si Plex a choisi une image en paysage venue du fournisseur (la capture) : tronquée en affiche."""
+        if not str(affiche_plex.get("ratingKey") or "").startswith("metadata://") or not affiche_plex.get("key"):
+            return False
+        try:
+            with Image.open(io.BytesIO(self.plex.lire(str(affiche_plex["key"])))) as im:
+                return im.width > im.height
+        except Exception:
+            return False
 
     def _ancienne_des_notres(self, affiche_plex: dict) -> bool:
         """Vrai si l'affiche choisie est une affiche envoyée par stash-plex avec un dessin plus ancien."""
