@@ -2,8 +2,14 @@
 
 À lire en premier. La référence de l'installation réelle est le coffre « Maison » (privé), note « stash-plex ».
 
+## Essais sur la vraie installation (04/12/2026, soir, 0.1.0)
+- Fournisseur enregistré, bibliothèque d'essai « Stash 2 » (scanner Plex Movie, agent Stash) : fiches servies (titre, studio, genres, rôles), collections posées.
+- Affiches : la moitié des éléments sans affiche choisie → corrigé en 0.1.1.
+- Photos des acteurs : le transcodeur photo de Plex refuse toute adresse privée (réseau local, Tailscale) et accepte Internet et ses propres adresses relatives. Une adresse locale dans `Role.thumb` ne s'affichera jamais.
+- Une actualisation passe par l'agent de la bibliothèque, pas par celui de la correspondance.
+
 ## État au 04/12/2026 (0.1.0)
-- Code et tests (29, sans réseau) faits ; dossier et arbitrages dans le projet Claude (`claude/stash-plex-dossier.md`, `claude/stash-plex-conseil.md`).
+- Code et tests (32, sans réseau) faits ; dossier et arbitrages dans le projet Claude (`claude/stash-plex-dossier.md`, `claude/stash-plex-conseil.md`).
 - **Jamais essayé sur un vrai Plex ni un vrai Stash.**
 
 ## Inconnues à lever sur la vraie installation (dans cet ordre)

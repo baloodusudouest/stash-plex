@@ -59,10 +59,40 @@ def test_pose_collections_et_affiche(client, faux_plex):
     noms = [v for k, v in sorted(put[2].items()) if k.startswith("collection[")]
     assert noms == ["Site: Site Test", "Studio: Réseau Test", "Performer: Personne Sept", "Tag Deux"]
     assert [a[1] for a in faux_plex.ecritures() if a[0] == "POST"] == ["/library/metadata/101/posters"]
-    # deuxième fiche servie : collections re-posées, affiche pas renvoyée
+    assert faux_plex.affiches["101"] == [{"ratingKey": "upload://posters/0", "selected": True}]
+    # deuxième fiche servie : collections re-posées, affiche ni renvoyée ni re-choisie
     c.get("/library/metadata/stash-1")
     app.state.travaux.traiter_dus(float("inf"))
     assert len([a for a in faux_plex.ecritures() if a[1].endswith("/posters")]) == 1
+    assert len([a for a in faux_plex.ecritures() if a[1].endswith("/poster")]) == 1
+
+
+def test_affiche_non_choisie_reparee_sans_nouvel_envoi(client, faux_plex):
+    """Cas vu le 04/12/2026 : Plex a l'affiche du fournisseur et celle envoyée, mais n'en choisit aucune."""
+    app, c = client
+    app.state.plex.construire_index()
+    faux_plex.affiches["101"] = [{"ratingKey": "metadata://posters/abc", "selected": False},
+                                 {"ratingKey": "upload://posters/def", "selected": False}]
+    app.state.travaux._affiche("1", envoyer=True)
+    assert [a["selected"] for a in faux_plex.affiches["101"]] == [False, True]
+    assert not [a for a in faux_plex.ecritures() if a[0] == "POST"]
+
+
+def test_affiche_choisie_a_la_main_respectee(client, faux_plex):
+    app, c = client
+    app.state.plex.construire_index()
+    faux_plex.affiches["101"] = [{"ratingKey": "metadata://posters/abc", "selected": True},
+                                 {"ratingKey": "upload://posters/def", "selected": False}]
+    app.state.travaux._affiche("1", envoyer=True)
+    assert faux_plex.ecritures() == []
+
+
+def test_verification_programmee_apres_la_pose(client, faux_plex):
+    app, c = client
+    app.state.plex.construire_index()
+    c.get("/library/metadata/stash-1")
+    app.state.travaux.traiter_dus(float("inf"))
+    assert ("affiche", "1") in app.state.travaux.en_attente
 
 
 def test_lecture_seule_n_ecrit_rien(faux_stash, faux_plex):
@@ -82,6 +112,10 @@ def test_nouvel_element_reessaye_plus_tard(faux_stash):
     app.state.travaux.traiter_dus(float("inf"))
     assert plex_vide.ecritures() == []
     assert app.state.travaux.taille == 1      # nouvel essai programmé
+    for _ in range(10):                       # tous les essais épuisés : correspondance douteuse notée, plus rien en file
+        app.state.travaux.traiter_dus(float("inf"))
+    assert app.state.travaux.taille == 0
+    assert any("introuvable" in d for d in app.state.etat.douteuses)
 
 
 def test_status(client):

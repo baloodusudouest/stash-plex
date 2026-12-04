@@ -116,6 +116,27 @@ class Plex:
         self._noter(f"{len(noms)} collection(s) posée(s) sur la scène {scene_id}")
         return True
 
+    def affiches(self, scene_id: str) -> list[dict] | None:
+        """Affiches connues de Plex pour l'élément (ratingKey = adresse interne, selected = choisie)."""
+        e = self.element(scene_id, reconstruire=False)
+        if e is None:
+            return None
+        return self._get(f"/library/metadata/{e[0]}/posters").get("Metadata") or []
+
+    def choisir_affiche(self, scene_id: str, adresse: str) -> bool:
+        """Marque une affiche comme choisie (Plex laisse parfois l'élément sans affiche choisie : image cassée)."""
+        e = self.element(scene_id, reconstruire=False)
+        if e is None:
+            return False
+        if self.lecture_seule:
+            self._noter(f"[lecture seule] affiche de la scène {scene_id} non choisie")
+            return True
+        r = self.client.put(f"{self.url}/library/metadata/{e[0]}/poster", params={"url": adresse},
+                            headers=self._entetes())
+        r.raise_for_status()
+        self._noter(f"affiche choisie pour la scène {scene_id}")
+        return True
+
     def envoyer_affiche(self, scene_id: str, image: bytes) -> bool:
         e = self.element(scene_id, reconstruire=False)
         if e is None:
