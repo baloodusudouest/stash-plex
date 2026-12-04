@@ -90,7 +90,7 @@ def test_garde_fou_mutation():
 def test_sante_sans_nom(client):
     _, c = client
     corps = c.get("/health").json()
-    assert corps["ok"] is True and set(corps) == {"ok", "version", "scenes_indexees", "file", "fiches_servies", "erreurs"}
+    assert corps["ok"] is True and set(corps) == {"ok", "version", "scenes_indexees", "noms_stash", "file", "fiches_servies", "erreurs"}
 
 
 def test_images_fermees_sans_adresse(faux_stash, faux_plex):
@@ -106,3 +106,29 @@ def test_images_fermees_sans_adresse(faux_stash, faux_plex):
     assert sans.get("/stash/scene/1/affiche").status_code == 404
     m = sans.get("/library/metadata/stash-1").json()["MediaContainer"]["Metadata"][0]
     assert "thumb" not in m
+
+
+def test_index_des_noms(faux_stash, faux_plex):
+    app, c = fabriquer(faux_stash, faux_plex)
+    stash = app.state.travaux.stash
+    assert stash.construire_noms() == 4                     # film-a, film-b, film-b.mp4.bak, double
+    avant = len(faux_stash.requetes)
+    r = c.post("/library/metadata/matches", json={"filename": "/x/film-a.mp4"}).json()
+    assert r["MediaContainer"]["Metadata"][0]["ratingKey"] == "stash-1"
+    assert not any("MATCHES_REGEX" in q or "ScenesParChemin" in q for q in faux_stash.requetes[avant:])
+
+
+def test_nom_absent_de_l_index_puis_regex(faux_stash, faux_plex):
+    from tests.faux import scene
+    app, c = fabriquer(faux_stash, faux_plex)
+    stash = app.state.travaux.stash
+    stash.construire_noms()
+    faux_stash.scenes.append(scene("9", "nouveau (1).mp4"))  # ajouté après l'index, avec caractères spéciaux
+    r = c.post("/library/metadata/matches", json={"filename": "nouveau (1).mp4"}).json()
+    assert r["MediaContainer"]["Metadata"][0]["ratingKey"] == "stash-9"
+    assert stash.noms["nouveau (1).mp4"] == ["9"]
+
+
+def test_echappement_compatible_go():
+    from app.stash import echapper
+    assert echapper("a b (1).mp4") == "a b \\(1\\)\\.mp4"     # l'espace n'est pas échappé

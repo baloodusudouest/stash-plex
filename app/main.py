@@ -36,15 +36,19 @@ def creer_app(reglages: Reglages | None = None, stash: Stash | None = None, plex
 
     def _index_au_demarrage() -> None:
         try:
-            plex.construire_index()
+            stash.construire_noms()
         except Exception as e:
-            etat.erreur(f"index Plex au démarrage : {e}")
+            etat.erreur(f"index des noms de Stash au démarrage : {e}")
+        if plex:
+            try:
+                plex.construire_index()
+            except Exception as e:
+                etat.erreur(f"index Plex au démarrage : {e}")
 
     @asynccontextmanager
     async def vie(_app: FastAPI):
         if fil_de_fond:
-            if plex:
-                threading.Thread(target=_index_au_demarrage, daemon=True).start()
+            threading.Thread(target=_index_au_demarrage, daemon=True).start()
             travaux.demarrer()
         yield
         travaux.arreter()
@@ -147,6 +151,7 @@ def creer_app(reglages: Reglages | None = None, stash: Stash | None = None, plex
     def sante():
         return {"ok": True, "version": __version__,
                 "scenes_indexees": len(plex.index) if plex else 0,
+                "noms_stash": len(stash.noms or {}),
                 "file": travaux.taille, "fiches_servies": etat.fiches_servies, "erreurs": etat.erreurs}
 
     @app.get("/status")
@@ -154,6 +159,7 @@ def creer_app(reglages: Reglages | None = None, stash: Stash | None = None, plex
         _verifier_jeton(x_stash_plex_jeton)
         return {"version": __version__, "lecture_seule": reglages.lecture_seule,
                 "plex_configure": bool(plex), "scenes_indexees": len(plex.index) if plex else 0,
+                "noms_stash": len(stash.noms or {}),
                 "file": travaux.taille, "fiches_servies": etat.fiches_servies, "erreurs": etat.erreurs,
                 "derniere_erreur": etat.derniere_erreur, "correspondances_douteuses": list(etat.douteuses),
                 "ecritures": list(plex.ecritures[-50:]) if plex else []}
