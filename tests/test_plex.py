@@ -74,7 +74,7 @@ def test_affiche_non_choisie_reparee_sans_nouvel_envoi(client, faux_plex):
     faux_plex.affiches["101"] = [{"ratingKey": "metadata://posters/abc", "selected": False},
                                  {"ratingKey": "upload://posters/def", "selected": False}]
     app.state.travaux._affiche("1", envoyer=True)
-    assert [a["selected"] for a in faux_plex.affiches["101"]] == [False, True]
+    assert [a["selected"] for a in faux_plex.affiches["101"]] == [True, False]   # celle du fournisseur d'abord
     assert not [a for a in faux_plex.ecritures() if a[0] == "POST"]
 
 

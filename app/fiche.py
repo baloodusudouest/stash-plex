@@ -8,6 +8,7 @@ from datetime import datetime
 from .config import IDENTIFIANT, Reglages
 
 MOTIF_CLE = re.compile(r"^stash-(\d+)$")
+VERSION_AFFICHE = 2   # change l'adresse de l'affiche quand son dessin change : Plex la retélécharge (2 = fond flou)
 
 
 def cle_de(scene_id: str) -> str:
@@ -39,7 +40,7 @@ def fiche(scene: dict, reglages: Reglages, photos: dict[str, str] | None = None)
         "summary": scene.get("details") or "",
     }
     if reglages.adresse:
-        m["thumb"] = f"{reglages.adresse}/stash/scene/{sid}/affiche"
+        m["thumb"] = f"{reglages.adresse}/stash/scene/{sid}/affiche?v={VERSION_AFFICHE}"
         m["art"] = f"{reglages.adresse}/stash/scene/{sid}/capture"
     date = scene.get("date") or ""
     if date:

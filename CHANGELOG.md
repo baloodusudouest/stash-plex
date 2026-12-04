@@ -1,5 +1,9 @@
 # Changements
 
+## 0.3.0 — 04/12/2026
+- Affiche : capture entière sur un fond flou et assombri tiré d'elle-même (au lieu de bandes noires), environ 0,1 s par image.
+- Adresse de l'affiche versionnée (`?v=2`) pour que Plex retélécharge le nouveau dessin ; l'affiche téléchargée par Plex chez le fournisseur est choisie avant celle envoyée (moins d'envois).
+
 ## 0.2.0 — 04/12/2026
 - Photos des performers : adresse publique demandée aux stash-box configurées dans Stash (StashDB d'abord, puis ThePornDB), une requête par stash-box et par fiche, cache 7 jours (1 jour pour une absence). Le transcodeur photo de Plex refuse les adresses privées : une photo locale de Stash ne s'afficherait pas. Clés lues dans Stash, jamais écrites dans un journal ni dans `/status`. `STASH_PLEX_PHOTOS_ACTEURS=0` coupe tout appel aux stash-box.
 
