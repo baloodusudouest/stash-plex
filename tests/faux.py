@@ -77,6 +77,7 @@ class FauxPlex:
         self.elements = elements or {}
         self.appels: list[tuple[str, str, dict]] = []
         self.refresh_404_une_fois: set[str] = set()
+        self.affiches: dict[str, list[dict]] = {}      # clé Plex → affiches (ratingKey, selected)
 
     def __call__(self, requete: httpx.Request) -> httpx.Response:
         chemin, params = requete.url.path, dict(requete.url.params)
@@ -98,6 +99,16 @@ class FauxPlex:
         if chemin == "/library/sections/3/all" and requete.method == "PUT":
             return httpx.Response(200)
         if chemin.endswith("/posters"):
+            cle = chemin.split("/")[3]
+            liste = self.affiches.setdefault(cle, [])
+            if requete.method == "POST":
+                liste.append({"ratingKey": f"upload://posters/{len(liste)}", "selected": False})
+                return httpx.Response(200)
+            return httpx.Response(200, json={"MediaContainer": {"Metadata": liste}})
+        if chemin.endswith("/poster") and requete.method == "PUT":
+            cle = chemin.split("/")[3]
+            for a in self.affiches.get(cle, []):
+                a["selected"] = a["ratingKey"] == params.get("url")
             return httpx.Response(200)
         return httpx.Response(404)
 

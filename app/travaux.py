@@ -14,7 +14,8 @@ from .plex import Plex
 from .stash import Stash
 
 journal = logging.getLogger("stash-plex.travaux")
-ESSAIS_POSE = 3
+ESSAIS_POSE = 6          # 30 s, 1, 2, 4, 8 min : le temps que Plex crée l'élément (bascule d'une grosse bibliothèque)
+DELAI_VERIFICATION = 120.0   # après une fiche, Plex finit sa propre actualisation : on revérifie l'affiche choisie
 
 
 class Etat:
@@ -57,6 +58,10 @@ class Travaux:
             if ("poser", scene_id) not in self.en_attente or essai:
                 self.en_attente[("poser", scene_id)] = (time.monotonic() + delai, essai)
 
+    def verifier_affiche(self, scene_id: str, delai: float = DELAI_VERIFICATION) -> None:
+        with self._verrou:
+            self.en_attente[("affiche", scene_id)] = (time.monotonic() + delai, 0)
+
     @property
     def taille(self) -> int:
         return len(self.en_attente)
@@ -72,6 +77,8 @@ class Travaux:
             try:
                 if nature == "actualiser":
                     self._actualiser(sid)
+                elif nature == "affiche":
+                    self._affiche(sid, envoyer=False)
                 else:
                     self._poser(sid, essai)
             except Exception as e:   # une scène en échec ne bloque pas les autres
@@ -89,18 +96,44 @@ class Travaux:
             return
         if self.plex.element(sid, reconstruire=essai > 0) is None:
             if essai + 1 < ESSAIS_POSE:   # élément pas encore créé par Plex : on réessaie plus tard
-                self.poser(sid, delai=30.0 * (essai + 1), essai=essai + 1)
+                self.poser(sid, delai=30.0 * (2 ** essai), essai=essai + 1)
+            else:
+                self.etat.douteuse(f"scène {sid} : élément introuvable dans Plex, collections non posées")
             return
         scene = self.stash.scene(sid)
         if not scene:
             return
         perf, tags = self.stash.favoris()
         self.plex.poser_collections(sid, collections(scene, self.reglages, perf, tags))
-        capture = (scene.get("paths") or {}).get("screenshot")
-        if capture and self.affiches_envoyees.get(sid) != capture:
-            image, _ = self.stash.image(capture)
-            self.plex.envoyer_affiche(sid, affiche(image))
-            self.affiches_envoyees[sid] = capture
+        self._affiche(sid, envoyer=True, scene=scene)
+        self.verifier_affiche(sid)
+
+    def _affiche(self, sid: str, envoyer: bool, scene: dict | None = None) -> None:
+        """Garantit qu'une affiche est CHOISIE dans Plex.
+
+        Une affiche déjà choisie (par Plex ou à la main) est respectée. Sinon : celle envoyée par stash-plex
+        (upload://) si elle existe, puis celle que Plex a téléchargée chez le fournisseur ; en dernier recours,
+        envoi de la capture recadrée (une seule fois par scène, pour ne pas empiler les affiches)."""
+        affiches = self.plex.affiches(sid)
+        if affiches is None:
+            return
+        if any(str(a.get("selected")) in ("1", "True", "true") for a in affiches):
+            return
+        adresses = [str(a.get("ratingKey") or "") for a in affiches]
+        choix = next((u for u in adresses if u.startswith("upload://")), None) \
+            or next((u for u in adresses if u.startswith("metadata://")), None)
+        if choix is None and envoyer:
+            scene = scene or self.stash.scene(sid)
+            capture = ((scene or {}).get("paths") or {}).get("screenshot")
+            if capture and self.affiches_envoyees.get(sid) != capture:
+                image, _ = self.stash.image(capture)
+                self.plex.envoyer_affiche(sid, affiche(image))
+                self.affiches_envoyees[sid] = capture
+                affiches = self.plex.affiches(sid) or []
+                choix = next((str(a.get("ratingKey")) for a in affiches
+                              if str(a.get("ratingKey") or "").startswith("upload://")), None)
+        if choix:
+            self.plex.choisir_affiche(sid, choix)
 
     # -- fil de fond ----------------------------------------------------------------------
     def demarrer(self) -> None:
