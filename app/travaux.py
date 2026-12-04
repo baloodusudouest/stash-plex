@@ -7,7 +7,8 @@ import threading
 import time
 from collections import deque
 
-from .affiche import affiche
+from .affiche import VERSION as VERSION_AFFICHE
+from .affiche import affiche, version_affiche
 from .config import Reglages
 from .fiche import collections, normaliser, titre_de_base
 from .jaquettes import Jaquettes
@@ -162,24 +163,48 @@ class Travaux:
         affiches = self.plex.affiches(sid)
         if affiches is None:
             return
-        if any(str(a.get("selected")) in ("1", "True", "true") for a in affiches):
+        choisie = next((a for a in affiches if str(a.get("selected")) in ("1", "True", "true")), None)
+        if choisie is not None:
+            if not self._ancienne_des_notres(choisie):
+                return                               # choisie par Plex ou à la main : on n'y touche pas
+            if envoyer:                              # notre ancien dessin : on envoie le nouveau à la place
+                self._envoyer_et_choisir(sid, scene, force=True)
             return
         adresses = [str(a.get("ratingKey") or "") for a in affiches]
         # D'abord l'affiche que Plex a téléchargée chez le fournisseur (même dessin, aucun envoi), puis l'envoyée.
         choix = next((u for u in adresses if u.startswith("metadata://")), None) \
             or next((u for u in adresses if u.startswith("upload://")), None)
         if choix is None and envoyer:
-            scene = scene or self.stash.scene(sid)
-            capture = ((scene or {}).get("paths") or {}).get("screenshot")
-            if capture and self.affiches_envoyees.get(sid) != capture:
-                image, _ = self.stash.image(capture)
-                self.plex.envoyer_affiche(sid, affiche(image))
-                self.affiches_envoyees[sid] = capture
-                affiches = self.plex.affiches(sid) or []
-                choix = next((str(a.get("ratingKey")) for a in affiches
-                              if str(a.get("ratingKey") or "").startswith("upload://")), None)
+            self._envoyer_et_choisir(sid, scene)
+            return
         if choix:
             self.plex.choisir_affiche(sid, choix)
+
+    def _ancienne_des_notres(self, affiche_plex: dict) -> bool:
+        """Vrai si l'affiche choisie est une affiche envoyée par stash-plex avec un dessin plus ancien."""
+        if not str(affiche_plex.get("ratingKey") or "").startswith("upload://") or not affiche_plex.get("key"):
+            return False
+        try:
+            version = version_affiche(self.plex.lire(str(affiche_plex["key"])))
+        except Exception:
+            return False
+        return version is not None and version < VERSION_AFFICHE
+
+    def _envoyer_et_choisir(self, sid: str, scene: dict | None, force: bool = False) -> None:
+        """Envoie la capture recadrée (une fois par scène et par démarrage) et la choisit."""
+        scene = scene or self.stash.scene(sid)
+        capture = ((scene or {}).get("paths") or {}).get("screenshot")
+        cle = f"{capture}#v{VERSION_AFFICHE}" if force else capture
+        if not capture or self.affiches_envoyees.get(sid) == cle:
+            return
+        image, _ = self.stash.image(capture)
+        self.plex.envoyer_affiche(sid, affiche(image))
+        self.affiches_envoyees[sid] = cle
+        affiches = self.plex.affiches(sid) or []
+        envoyee = next((str(a.get("ratingKey")) for a in reversed(affiches)
+                        if str(a.get("ratingKey") or "").startswith("upload://")), None)
+        if envoyee:
+            self.plex.choisir_affiche(sid, envoyee)
 
     # -- fil de fond ----------------------------------------------------------------------
     def demarrer(self) -> None:

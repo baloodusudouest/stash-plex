@@ -123,6 +123,12 @@ class Plex:
             return None
         return self._get(f"/library/metadata/{e[0]}/posters").get("Metadata") or []
 
+    def lire(self, chemin: str) -> bytes:
+        """Octets d'une image servie par Plex (clé « key » d'une affiche)."""
+        r = self.client.get(f"{self.url}{chemin}", headers=self._entetes())
+        r.raise_for_status()
+        return r.content
+
     def choisir_affiche(self, scene_id: str, adresse: str) -> bool:
         """Marque une affiche comme choisie (Plex laisse parfois l'élément sans affiche choisie : image cassée)."""
         e = self.element(scene_id, reconstruire=False)

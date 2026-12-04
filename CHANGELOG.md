@@ -1,5 +1,8 @@
 # Changements
 
+## 0.4.1 — 05/12/2026
+- Affiches : stash-plex reconnaît ses propres anciennes affiches (0.1, bandes noires, ou marque de version plus ancienne dans le commentaire JPEG) et les remplace par le dessin actuel (fond flou) ; une affiche posée à la main ou par un autre agent reste intacte. Vu sur une vraie installation : les affiches à bandes noires restaient choisies après la 0.3.0.
+
 ## 0.4.0 — 04/12/2026
 - Films reconstitués : une scène « Titre Part N » (ou Pt., Partie, Chapter, Episode) dont le studio a au moins deux parties de ce titre entre dans la collection `Film: Titre` (`STASH_PLEX_PREFIXE_FILM`).
 - Jaquette de la collection, sur un titre identique seulement : couverture du film entier s'il est dans le dossier `movies` de Stash, sinon TMDB (`STASH_PLEX_TMDB_CLE`, `include_adult`), sinon l'image composée par Plex. Une collection déjà illustrée (à la main ou par nous) n'est pas touchée.
