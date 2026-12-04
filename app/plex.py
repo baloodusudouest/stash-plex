@@ -137,6 +137,34 @@ class Plex:
         self._noter(f"affiche choisie pour la scène {scene_id}")
         return True
 
+    # -- collections ----------------------------------------------------------------------
+    def collection(self, section: str, titre: str) -> dict | None:
+        """La collection de ce titre dans la section (comparaison exacte), ou None si Plex ne l'a pas encore créée."""
+        mc = self._get(f"/library/sections/{section}/collections", {"title": titre})
+        return next((c for c in mc.get("Metadata") or [] if c.get("title") == titre), None)
+
+    def collection_illustree(self, cle: str) -> bool:
+        """Vrai si la collection a déjà une affiche envoyée (la nôtre ou une posée à la main)."""
+        affiches = self._get(f"/library/metadata/{cle}/posters").get("Metadata") or []
+        return any(str(a.get("selected")) in ("1", "True", "true") and str(a.get("ratingKey") or "").startswith("upload://")
+                   for a in affiches)
+
+    def illustrer_collection(self, cle: str, image: bytes, titre: str) -> bool:
+        if self.lecture_seule:
+            self._noter(f"[lecture seule] jaquette de la collection « {titre} » non envoyée")
+            return True
+        r = self.client.post(f"{self.url}/library/metadata/{cle}/posters", content=image,
+                             headers=self._entetes({"Content-Type": "image/jpeg"}))
+        r.raise_for_status()
+        affiches = self._get(f"/library/metadata/{cle}/posters").get("Metadata") or []
+        envoyee = next((str(a["ratingKey"]) for a in reversed(affiches)
+                        if str(a.get("ratingKey") or "").startswith("upload://")), None)
+        if envoyee:
+            self.client.put(f"{self.url}/library/metadata/{cle}/poster", params={"url": envoyee},
+                            headers=self._entetes()).raise_for_status()
+        self._noter(f"jaquette posée sur la collection « {titre} »")
+        return True
+
     def envoyer_affiche(self, scene_id: str, image: bytes) -> bool:
         e = self.element(scene_id, reconstruire=False)
         if e is None:

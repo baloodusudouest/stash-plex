@@ -11,6 +11,25 @@ MOTIF_CLE = re.compile(r"^stash-(\d+)$")
 VERSION_AFFICHE = 2   # change l'adresse de l'affiche quand son dessin change : Plex la retélécharge (2 = fond flou)
 
 
+# « Titre Part 2 », « Titre - Pt. 1 », « Titre: Partie II », « Titre Chapter 3 », « Titre Episode 4 »…
+MOTS_PARTIE = r"(?:part|pt\.?|partie|chapter|chapitre|episode|ep\.?)"
+MOTIF_PARTIE = re.compile(r"^(?P<base>.+?)[\s:,\-–—(]*\b" + MOTS_PARTIE + r"\s*(?P<num>\d+|[IVX]+)\b\)?\s*$", re.I)
+
+
+def titre_de_base(titre: str | None) -> str | None:
+    """« Forever Lukas Part 2 » → « Forever Lukas » ; None si le titre n'a pas de numéro de partie à la fin."""
+    m = MOTIF_PARTIE.match((titre or "").strip())
+    if not m:
+        return None
+    base = m.group("base").strip(" -–—:,(")
+    return base if len(base) >= 3 else None
+
+
+def normaliser(titre: str) -> str:
+    """Pour comparer deux titres : minuscules, sans ponctuation ni espaces multiples."""
+    return " ".join(re.sub(r"[^\w]+", " ", (titre or "").lower()).split())
+
+
 def cle_de(scene_id: str) -> str:
     return f"stash-{scene_id}"
 
@@ -78,7 +97,8 @@ def fiche(scene: dict, reglages: Reglages, photos: dict[str, str] | None = None)
     return m
 
 
-def collections(scene: dict, reglages: Reglages, performers_favoris: set[str], tags_favoris: set[str]) -> list[str]:
+def collections(scene: dict, reglages: Reglages, performers_favoris: set[str], tags_favoris: set[str],
+                film: str | None = None) -> list[str]:
     """Collections voulues pour une scène, sans doublon, dans un ordre stable."""
     noms: list[str] = []
     studio = scene.get("studio") or {}
@@ -92,5 +112,7 @@ def collections(scene: dict, reglages: Reglages, performers_favoris: set[str], t
     for t in scene.get("tags") or []:
         if str(t.get("id")) in tags_favoris and t.get("name"):
             noms.append(reglages.prefixe_tag + t["name"])
+    if film:
+        noms.append(reglages.prefixe_film + film)
     vus: set[str] = set()
     return [n for n in noms if not (n in vus or vus.add(n))]

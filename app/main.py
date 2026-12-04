@@ -19,6 +19,10 @@ from .stash import Stash, StashInjoignable
 from .travaux import Etat, Travaux
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
+# httpx écrit chaque adresse appelée en INFO, paramètres compris : la clé de TMDB passe dans l'adresse
+# (api_key=…). On ne garde que ses avertissements : aucune clé dans le journal du conteneur.
+logging.getLogger("httpx").setLevel(logging.WARNING)
+logging.getLogger("httpcore").setLevel(logging.WARNING)
 journal = logging.getLogger("stash-plex")
 
 
@@ -164,6 +168,9 @@ def creer_app(reglages: Reglages | None = None, stash: Stash | None = None, plex
                 "noms_stash": len(stash.noms or {}),
                 "file": travaux.taille, "fiches_servies": etat.fiches_servies, "erreurs": etat.erreurs,
                 "derniere_erreur": etat.derniere_erreur, "correspondances_douteuses": list(etat.douteuses),
+                "films_regroupes": {"traites": len(travaux.films_faits), "en_attente": len(travaux.films),
+                                    "jaquettes": dict(sorted({src: list(travaux.jaquettes.trouvees.values()).count(src)
+                                                              for src in set(travaux.jaquettes.trouvees.values())}.items()))},
                 "photos_acteurs": {"actif": photos.actif, "en_cache": len(photos.cache),
                                    "trouvees": sum(1 for v in photos.cache.values() if v[1]),
                                    "demandes": photos.demandes, "echecs": photos.echecs},
