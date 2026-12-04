@@ -78,7 +78,8 @@ def fiche(scene: dict, reglages: Reglages, photos: dict[str, str] | None = None)
     }
     if reglages.adresse:
         m["thumb"] = f"{reglages.adresse}/stash/scene/{sid}/affiche?v={VERSION_AFFICHE}"
-        m["art"] = f"{reglages.adresse}/stash/scene/{sid}/capture"
+        # Pas d'« art » : vu le 05/12/2026, Plex prenait la capture en paysage proposée comme fond pour affiche
+        # (image tronquée dans un cadre en hauteur).
     date = scene.get("date") or ""
     if date:
         m["originallyAvailableAt"] = date

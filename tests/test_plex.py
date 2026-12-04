@@ -74,7 +74,7 @@ def test_affiche_non_choisie_reparee_sans_nouvel_envoi(client, faux_plex):
     faux_plex.affiches["101"] = [{"ratingKey": "metadata://posters/abc", "selected": False},
                                  {"ratingKey": "upload://posters/def", "selected": False}]
     app.state.travaux._affiche("1", envoyer=True)
-    assert [a["selected"] for a in faux_plex.affiches["101"]] == [True, False]   # celle du fournisseur d'abord
+    assert [a["selected"] for a in faux_plex.affiches["101"]] == [False, True]   # celle envoyée par stash-plex d'abord
     assert not [a for a in faux_plex.ecritures() if a[0] == "POST"]
 
 
@@ -132,3 +132,26 @@ def test_revoir_toutes_les_affiches(client, faux_plex):
     assert r.status_code == 202 and r.json()["scenes"] == 2
     app.state.travaux.traiter_dus(float("inf"))
     assert all(any(a["selected"] for a in faux_plex.affiches[k]) for k in ("101", "102"))
+
+
+
+def test_capture_en_paysage_choisie_par_plex_remplacee(client, faux_plex):
+    """Vu le 05/12/2026 : Plex choisissait la capture 960 × 540 (fond proposé) comme affiche, tronquée."""
+    import io
+
+    from PIL import Image
+    app, c = client
+    app.state.plex.construire_index()
+    paysage = io.BytesIO()
+    Image.new("RGB", (960, 540), (250, 250, 250)).save(paysage, "JPEG")
+    faux_plex.fichiers["/f/capture"] = paysage.getvalue()
+    faux_plex.affiches["101"] = [{"ratingKey": "metadata://posters/capture", "selected": True, "key": "/f/capture"}]
+    app.state.travaux._affiche("1", envoyer=True)
+    choisie = [a["ratingKey"] for a in faux_plex.affiches["101"] if a["selected"]]
+    assert choisie and choisie[0].startswith("upload://")
+
+
+def test_plus_d_art_dans_la_fiche(client):
+    _, c = client
+    m = c.get("/library/metadata/stash-1").json()["MediaContainer"]["Metadata"][0]
+    assert "art" not in m and m["thumb"].endswith("/affiche?v=4")
