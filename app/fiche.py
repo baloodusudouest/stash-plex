@@ -1,0 +1,87 @@
+"""Traduction d'une scène Stash en fiche Plex et en liste de collections."""
+
+from __future__ import annotations
+
+import re
+from datetime import datetime
+
+from .config import IDENTIFIANT, Reglages
+
+MOTIF_CLE = re.compile(r"^stash-(\d+)$")
+
+
+def cle_de(scene_id: str) -> str:
+    return f"stash-{scene_id}"
+
+
+def guid_de(scene_id: str) -> str:
+    return f"{IDENTIFIANT}://movie/{cle_de(scene_id)}"
+
+
+def scene_de_cle(rating_key: str) -> str | None:
+    m = MOTIF_CLE.match(rating_key or "")
+    return m.group(1) if m else None
+
+
+def conteneur(metadonnees: list[dict]) -> dict:
+    return {"MediaContainer": {"offset": 0, "totalSize": len(metadonnees), "identifier": IDENTIFIANT,
+                               "size": len(metadonnees), "Metadata": metadonnees}}
+
+
+def fiche(scene: dict, reglages: Reglages) -> dict:
+    sid = str(scene["id"])
+    m: dict = {
+        "type": "movie",
+        "ratingKey": cle_de(sid),
+        "key": f"/library/metadata/{cle_de(sid)}",
+        "guid": guid_de(sid),
+        "title": scene.get("title") or scene.get("code") or (scene.get("files") or [{}])[0].get("basename", sid),
+        "summary": scene.get("details") or "",
+    }
+    if reglages.adresse:
+        m["thumb"] = f"{reglages.adresse}/stash/scene/{sid}/affiche"
+        m["art"] = f"{reglages.adresse}/stash/scene/{sid}/capture"
+    date = scene.get("date") or ""
+    if date:
+        m["originallyAvailableAt"] = date
+        if date[:4].isdigit():
+            m["year"] = int(date[:4])
+    if scene.get("created_at"):
+        try:
+            m["addedAt"] = int(datetime.fromisoformat(scene["created_at"]).timestamp())
+        except ValueError:
+            pass
+    if scene.get("code") and scene.get("code") != m["title"]:
+        m["tagline"] = scene["code"]
+    studio = scene.get("studio") or {}
+    if studio.get("name"):
+        m["studio"] = studio["name"]
+    if scene.get("rating100") is not None:
+        m["rating"] = round(int(scene["rating100"]) / 10.0, 1)
+    if scene.get("director"):
+        m["Director"] = [{"tag": scene["director"]}]
+    genres = [{"tag": t["name"]} for t in scene.get("tags") or [] if t.get("name")]
+    if genres:
+        m["Genre"] = genres
+    roles = [{"tag": p["name"]} for p in scene.get("performers") or [] if p.get("name")]  # sans photo (V1)
+    if roles:
+        m["Role"] = roles
+    return m
+
+
+def collections(scene: dict, reglages: Reglages, performers_favoris: set[str], tags_favoris: set[str]) -> list[str]:
+    """Collections voulues pour une scène, sans doublon, dans un ordre stable."""
+    noms: list[str] = []
+    studio = scene.get("studio") or {}
+    if studio.get("name"):
+        noms.append(reglages.prefixe_site + studio["name"])
+        parent = (studio.get("parent_studio") or {}).get("name") or studio["name"]
+        noms.append(reglages.prefixe_studio + parent)
+    for p in scene.get("performers") or []:
+        if str(p.get("id")) in performers_favoris and p.get("name"):
+            noms.append(reglages.prefixe_performer + p["name"])
+    for t in scene.get("tags") or []:
+        if str(t.get("id")) in tags_favoris and t.get("name"):
+            noms.append(reglages.prefixe_tag + t["name"])
+    vus: set[str] = set()
+    return [n for n in noms if not (n in vus or vus.add(n))]

@@ -1,0 +1,52 @@
+"""Réglages lus dans les variables d'environnement (aucune valeur réelle dans le code)."""
+
+from __future__ import annotations
+
+import os
+from dataclasses import dataclass
+
+IDENTIFIANT = "tv.plex.agents.custom.baloodusudouest.stash"
+
+
+def _vrai(valeur: str | None) -> bool:
+    return (valeur or "").strip().lower() in {"1", "true", "oui", "yes", "on"}
+
+
+@dataclass(frozen=True)
+class Reglages:
+    stash_url: str = ""            # ex. http://adresse-de-stash:9999
+    stash_cle: str = ""            # clé API de Stash (facultative)
+    plex_url: str = ""             # ex. http://adresse-de-plex:32400
+    plex_jeton: str = ""           # X-Plex-Token (seul endroit où il vit)
+    adresse: str = ""              # adresse de stash-plex vue par Plex, ex. http://nas:8108
+    jeton: str = ""                # jeton de PlexSync et de /status ; vide = portes fermées
+    lecture_seule: bool = False    # True : rien n'est écrit dans Plex
+    prefixe_studio: str = "Studio: "
+    prefixe_site: str = "Site: "
+    prefixe_performer: str = "Performer: "
+    prefixe_tag: str = ""
+    delai_regroupement: float = 10.0   # secondes avant d'actualiser une scène modifiée
+    cache_secondes: int = 300
+
+    @property
+    def plex_actif(self) -> bool:
+        return bool(self.plex_url and self.plex_jeton)
+
+    @staticmethod
+    def depuis_environnement() -> "Reglages":
+        e = os.environ.get
+        return Reglages(
+            stash_url=(e("STASH_PLEX_STASH_URL") or "").rstrip("/"),
+            stash_cle=e("STASH_PLEX_STASH_CLE") or "",
+            plex_url=(e("STASH_PLEX_PLEX_URL") or "").rstrip("/"),
+            plex_jeton=e("STASH_PLEX_PLEX_JETON") or "",
+            adresse=(e("STASH_PLEX_ADRESSE") or "").rstrip("/"),
+            jeton=e("STASH_PLEX_JETON") or "",
+            lecture_seule=_vrai(e("STASH_PLEX_LECTURE_SEULE")),
+            prefixe_studio=e("STASH_PLEX_PREFIXE_STUDIO", "Studio: "),
+            prefixe_site=e("STASH_PLEX_PREFIXE_SITE", "Site: "),
+            prefixe_performer=e("STASH_PLEX_PREFIXE_PERFORMER", "Performer: "),
+            prefixe_tag=e("STASH_PLEX_PREFIXE_TAG", ""),
+            delai_regroupement=float(e("STASH_PLEX_DELAI", "10") or 10),
+            cache_secondes=int(e("STASH_PLEX_CACHE", "300") or 300),
+        )

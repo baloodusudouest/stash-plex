@@ -1,0 +1,108 @@
+from app.config import IDENTIFIANT
+from tests.conftest import JETON, fabriquer
+
+
+def test_declaration(client):
+    _, c = client
+    mp = c.get("/").json()["MediaProvider"]
+    assert mp["identifier"] == IDENTIFIANT
+    assert mp["identifier"].startswith("tv.plex.agents.custom.")
+    assert mp["Types"] == [{"type": 1, "Scheme": [{"scheme": IDENTIFIANT}]}]
+
+
+def test_correspondance_stricte(client):
+    _, c = client
+    r = c.post("/library/metadata/matches", json={"filename": "/media/x/film-b.mp4"}).json()
+    meta = r["MediaContainer"]["Metadata"]
+    assert len(meta) == 1 and meta[0]["ratingKey"] == "stash-2"   # pas « film-b.mp4.bak »
+    assert meta[0]["guid"] == f"{IDENTIFIANT}://movie/stash-2"
+
+
+def test_correspondance_chemin_windows(client):
+    _, c = client
+    r = c.post("/library/metadata/matches", json={"filename": "D:\\x\\film-a.mp4"}).json()
+    assert r["MediaContainer"]["Metadata"][0]["ratingKey"] == "stash-1"
+
+
+def test_ambiguite_et_absence_sans_correspondance(client):
+    app, c = client
+    for nom in ("double.mp4", "inconnu.mp4"):
+        r = c.post("/library/metadata/matches", json={"filename": nom}).json()
+        assert r["MediaContainer"]["Metadata"] == []
+    assert len(app.state.etat.douteuses) == 2
+
+
+def test_stash_en_panne_donne_503_jamais_vide(faux_stash, faux_plex):
+    _, c = fabriquer(faux_stash, faux_plex)
+    faux_stash.en_panne = True
+    assert c.post("/library/metadata/matches", json={"filename": "film-a.mp4"}).status_code == 503
+    assert c.get("/library/metadata/stash-1").status_code == 503
+
+
+def test_fiche(client):
+    app, c = client
+    m = c.get("/library/metadata/stash-1").json()["MediaContainer"]["Metadata"][0]
+    assert m["title"] == "Titre 1" and m["year"] == 2024 and m["rating"] == 8.0
+    assert m["studio"] == "Site Test"
+    assert [g["tag"] for g in m["Genre"]] == ["Tag Un", "Tag Deux"]
+    assert all("thumb" not in r for r in m["Role"])          # photos des performers hors V1
+    assert m["thumb"] == "http://agent.test/stash/scene/1/affiche"
+    assert app.state.travaux.taille == 1                       # pose des collections programmée
+
+
+def test_fiche_cle_etrangere_ou_absente(client):
+    _, c = client
+    assert c.get("/library/metadata/plex-12").status_code == 404
+    assert c.get("/library/metadata/stash-404").status_code == 404
+
+
+def test_exclusion_d_elements(client):
+    _, c = client
+    r = c.post("/library/metadata/matches", json={"filename": "film-a.mp4", "excludeElements": "Genre,Role"})
+    m = r.json()["MediaContainer"]["Metadata"][0]
+    assert "Genre" not in m and "Role" not in m
+
+
+def test_images_identifiant_numerique(client):
+    _, c = client
+    assert c.get("/stash/scene/abc/affiche").status_code == 422
+    r = c.get("/stash/scene/1/affiche")
+    assert r.status_code == 200 and r.headers["content-type"] == "image/jpeg"
+
+
+def test_aucune_mutation_vers_stash(client, faux_stash):
+    _, c = client
+    c.post("/library/metadata/matches", json={"filename": "film-a.mp4"})
+    c.get("/library/metadata/stash-1")
+    c.post("/stash/scene/1/actualiser", headers={"X-Stash-Plex-Jeton": JETON})
+    client[0].state.travaux.traiter_dus(float("inf"))
+    assert faux_stash.requetes
+    assert not any("mutation" in q.lower() for q in faux_stash.requetes)
+
+
+def test_garde_fou_mutation():
+    import pytest
+    from app.stash import Stash
+    with pytest.raises(ValueError):
+        Stash("http://stash.test").requete("mutation { sceneUpdate { id } }")
+
+
+def test_sante_sans_nom(client):
+    _, c = client
+    corps = c.get("/health").json()
+    assert corps["ok"] is True and set(corps) == {"ok", "version", "scenes_indexees", "file", "fiches_servies", "erreurs"}
+
+
+def test_images_fermees_sans_adresse(faux_stash, faux_plex):
+    from tests.conftest import fabriquer as f
+    import dataclasses
+    app, c = f(faux_stash, faux_plex)
+    # même appli sans STASH_PLEX_ADRESSE
+    from app.main import creer_app
+    from fastapi.testclient import TestClient
+    r = app.state.travaux.reglages
+    sans = TestClient(creer_app(dataclasses.replace(r, adresse=""), app.state.travaux.stash, app.state.plex,
+                                fil_de_fond=False))
+    assert sans.get("/stash/scene/1/affiche").status_code == 404
+    m = sans.get("/library/metadata/stash-1").json()["MediaContainer"]["Metadata"][0]
+    assert "thumb" not in m

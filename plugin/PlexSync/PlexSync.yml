@@ -1,0 +1,22 @@
+name: Plex Sync (stash-plex)
+description: Prévient stash-plex quand une scène change ; stash-plex demande à Plex de relire sa fiche. N'écrit rien dans Stash.
+version: 2.0.0
+url: https://github.com/baloodusudouest/stash-plex
+exec:
+  - python3
+  - "{pluginDir}/PlexSync.py"
+interface: raw
+settings:
+  adresse:
+    displayName: Adresse de stash-plex
+    description: Adresse vue depuis Stash, par exemple http://nas:8108 (sans barre à la fin).
+    type: STRING
+  jeton:
+    displayName: Jeton de stash-plex
+    description: Même valeur que la variable STASH_PLEX_JETON du conteneur stash-plex.
+    type: STRING
+hooks:
+  - name: Scène modifiée
+    description: Demande l'actualisation de la scène dans Plex.
+    triggeredBy:
+      - Scene.Update.Post

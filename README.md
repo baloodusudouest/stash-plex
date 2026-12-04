@@ -1,0 +1,62 @@
+# stash-plex
+
+Fournisseur de métadonnées pour **Plex Media Server 1.43+** (nouveau système « Custom Metadata Providers ») qui lit **Stash**, et plugin **PlexSync 2** qui fait relire une scène par Plex quand elle change dans Stash.
+
+Remplace l'ancien agent `StashPlexAgent.bundle`, qui repose sur le système d'agents « legacy » que Plex retire.
+
+## Ce qu'il fait
+- **Correspondance** : le nom du fichier vu par Plex doit être *exactement* celui d'un fichier de Stash (sans le dossier). Zéro ou plusieurs scènes : aucune correspondance, et une ligne dans `/status`.
+- **Fiche** : titre, résumé, date, année, studio, note (0-100 → 0-10), réalisateur, tags → genres, performers → rôles (sans photo).
+- **Affiche** : la capture de la scène, centrée sur un fond noir au format 2:3, envoyée directement à Plex.
+- **Collections**, posées par l'API locale de Plex (champ verrouillé, jamais retirées) : `Site: <studio>`, `Studio: <studio parent ou studio>`, `Performer: <nom>` pour les performers **favoris** de Stash, `<nom>` pour les tags **favoris**.
+- **Stash injoignable** : réponse 503 à Plex, jamais une fiche vide.
+- **Lecture seule vers Stash** : aucune mutation GraphQL.
+
+Limites connues : bibliothèques de type **Films** seulement (Plex n'accepte pas d'autre type pour un fournisseur personnalisé) ; collections jamais retirées quand un favori disparaît ; photos des performers absentes.
+
+## Installation
+
+### 1. Conteneur
+Voir `docker-compose.exemple.yml`. Variables :
+
+| Variable | Rôle |
+|---|---|
+| `STASH_PLEX_STASH_URL` | Adresse de Stash, ex. `http://stash:9999` |
+| `STASH_PLEX_STASH_CLE` | Clé API de Stash (vide si pas d'authentification) |
+| `STASH_PLEX_PLEX_URL` | Adresse de Plex, ex. `http://plex:32400` (affiches, collections, actualisation) |
+| `STASH_PLEX_PLEX_JETON` | `X-Plex-Token` du serveur |
+| `STASH_PLEX_ADRESSE` | Adresse de stash-plex vue par Plex ; vide : aucune image proposée et adresses d'images fermées |
+| `STASH_PLEX_JETON` | Jeton de PlexSync et de `/status` ; vide : portes fermées |
+| `STASH_PLEX_LECTURE_SEULE` | `1` : rien n'est écrit dans Plex (journal seulement) |
+| `STASH_PLEX_PREFIXE_STUDIO`, `_SITE`, `_PERFORMER`, `_TAG` | Préfixes des collections |
+| `STASH_PLEX_DELAI` | Secondes de regroupement avant d'actualiser une scène (10) |
+| `STASH_PLEX_CACHE` | Durée du cache des scènes et des favoris, en secondes (300) |
+
+Ne publiez pas le port vers Internet.
+
+### 2. Plex
+1. Réglages › **Agents de métadonnées** › *Ajouter un fournisseur* : `http://<adresse>:8108`. Il apparaît sous le nom « Stash (stash-plex) ».
+2. *Ajouter un agent* : fournisseur principal « Stash (stash-plex) », fournisseur supplémentaire « Plex Local Media » si voulu.
+3. Bibliothèque de type **Films**, scanner « Plex Movie », agent celui créé ci-dessus.
+
+**Avant de changer l'agent d'une bibliothèque existante** : sauvegardez la base de Plex et vérifiez que la sauvegarde se restaure. Plex refait toutes les correspondances.
+
+### 3. Stash (PlexSync 2)
+1. Copier le dossier `plugin/PlexSync/` dans le dossier `plugins` de la configuration de Stash.
+2. Réglages › Plugins › *Recharger*, puis remplir **Adresse de stash-plex** et **Jeton de stash-plex**.
+
+PlexSync n'écrit rien dans Stash : il prévient seulement stash-plex, qui retrouve l'élément dans Plex et demande sa relecture.
+
+## Suivi
+- `GET /health` : état, version, nombres (aucun nom).
+- `GET /status` avec l'en-tête `X-Stash-Plex-Jeton` : file d'attente, dernière erreur, correspondances douteuses, écritures récentes.
+
+## Développement
+```
+pip install -r requirements-dev.txt
+python -m pytest -q
+```
+Tests sans réseau : faux Stash et faux Plex dans `tests/faux.py`, données inventées.
+
+## Licence et crédits
+AGPL-3.0. Idée et premier PlexSync : [stashapp/CommunityScripts](https://github.com/stashapp/CommunityScripts/tree/main/plugins/PlexSync) (AGPL-3.0) ; agent d'origine : [Darklyter/StashPlexAgent.bundle](https://github.com/Darklyter/StashPlexAgent.bundle). Le fournisseur est écrit d'après la [documentation de Plex](https://developer.plex.tv/pms/#section/API-Info/Metadata-Providers), sans reprendre de code non licencié.
