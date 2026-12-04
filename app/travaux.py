@@ -39,15 +39,18 @@ class Etat:
 
 class Travaux:
     def __init__(self, reglages: Reglages, stash: Stash, plex: Plex | None, etat: Etat,
-                 jaquettes: Jaquettes | None = None):
+                 jaquettes: Jaquettes | None = None, photos=None):
         self.reglages = reglages
         self.stash = stash
         self.plex = plex
         self.etat = etat
         self.jaquettes = jaquettes or Jaquettes(stash, reglages.tmdb_cle)
+        self.photos = photos                                 # stash-box : photo d'un performer sans photo dans Stash
         self.films: dict[str, tuple[str, str, str]] = {}    # clé → (section, titre de la collection, base) à illustrer
         self.films_faits: set[str] = set()                   # collections déjà traitées (illustrées ou sans source)
         self.ordres: dict[str, tuple[str, str]] = {}         # clé → (section, titre) des collections à ordonner
+        self.portraits: dict[str, tuple[str, str, dict]] = {}  # clé → (section, titre, performer) à illustrer
+        self.portraits_faits: set[str] = set()
         self.en_attente: dict[tuple[str, str], tuple[float, int]] = {}   # (nature, scène) → (échéance, essai)
         self.affiches_envoyees: dict[str, str] = {}                      # scène → capture déjà envoyée
         self._verrou = threading.Lock()
@@ -104,6 +107,8 @@ class Travaux:
                     self._jaquette(sid, essai)
                 elif nature == "ordre":
                     self._ordonner(sid, essai)
+                elif nature == "portrait":
+                    self._portrait(sid, essai)
                 else:
                     self._poser(sid, essai)
             except Exception as e:   # une scène en échec ne bloque pas les autres
@@ -131,6 +136,15 @@ class Travaux:
         perf, tags = self.stash.favoris()
         film = self._film(scene)
         self.plex.poser_collections(sid, collections(scene, self.reglages, perf, tags, film))
+        section_scene = self.plex.element(sid, reconstruire=False)[1]
+        for p in scene.get("performers") or []:   # collections des performers favoris : leur photo en pochette
+            if str(p.get("id")) in perf and p.get("name"):
+                titre_p = self.reglages.prefixe_performer + p["name"]
+                cle_p = normaliser(titre_p)
+                if cle_p not in self.portraits_faits and cle_p not in self.portraits:
+                    self.portraits[cle_p] = (section_scene, titre_p, p)
+                    with self._verrou:
+                        self.en_attente[("portrait", cle_p)] = (time.monotonic() + 30.0, 0)
         if film:
             titre = self.reglages.prefixe_film + film
             cle = normaliser(titre)
@@ -162,6 +176,37 @@ class Travaux:
         if not base or not studio:
             return None
         return base if self.stash.parties(str(studio), base) >= 2 else None
+
+    def _portrait(self, cle: str, essai: int) -> None:
+        """Pochette de la collection d'un performer favori : sa photo dans Stash, sinon celle de sa stash-box."""
+        infos = self.portraits.get(cle)
+        if not infos or not self.plex:
+            return
+        section, titre, performer = infos
+        collection = self.plex.collection(section, titre)
+        if collection is None:
+            if essai < 3:
+                with self._verrou:
+                    self.en_attente[("portrait", cle)] = (time.monotonic() + 60.0 * (essai + 1), essai + 1)
+            return
+        self.portraits.pop(cle, None)
+        self.portraits_faits.add(cle)
+        if self.plex.collection_illustree(str(collection["ratingKey"])):
+            return                                   # déjà illustrée (par nous ou à la main) : on n'y touche pas
+        image = self.stash.portrait(performer)
+        if image is None and self.photos:
+            url = self.photos.pour_scene({"performers": [performer]}).get(str(performer.get("id")))
+            if url:
+                try:
+                    r = self.photos.client.get(url)
+                    r.raise_for_status()
+                    image = r.content
+                except Exception:
+                    image = None
+        if image is None:
+            self.etat.douteuse(f"collection « {titre} » : aucune photo du performer")
+            return
+        self.plex.illustrer_collection(str(collection["ratingKey"]), affiche(image), titre)
 
     def _ordonner(self, cle: str, essai: int) -> None:
         """Film entier en tête (position 0), puis les parties dans l'ordre de leur numéro (choix de Julien, 05/12/2026)."""

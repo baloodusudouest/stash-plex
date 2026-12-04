@@ -38,7 +38,7 @@ def creer_app(reglages: Reglages | None = None, stash: Stash | None = None, plex
         plex = Plex(reglages.plex_url, reglages.plex_jeton, reglages.lecture_seule)
     photos = photos or Photos(stash, actif=reglages.photos_acteurs)
     etat = Etat()
-    travaux = Travaux(reglages, stash, plex, etat)
+    travaux = Travaux(reglages, stash, plex, etat, photos=photos)
 
     def _index_au_demarrage() -> None:
         try:
