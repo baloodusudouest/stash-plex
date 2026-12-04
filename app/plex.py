@@ -149,6 +149,26 @@ class Plex:
         mc = self._get(f"/library/sections/{section}/collections", {"title": titre})
         return next((c for c in mc.get("Metadata") or [] if c.get("title") == titre), None)
 
+    def enfants(self, cle: str) -> list[dict]:
+        """Éléments de la collection dans son ordre actuel."""
+        return self._get(f"/library/collections/{cle}/children").get("Metadata") or []
+
+    def ordonner_collection(self, cle: str, ordre: list[str], titre: str) -> bool:
+        """Tri « personnalisé » puis place chaque élément après le précédent (le premier en tête)."""
+        if self.lecture_seule:
+            self._noter(f"[lecture seule] ordre de la collection « {titre} » non posé")
+            return True
+        self.client.put(f"{self.url}/library/metadata/{cle}/prefs", params={"collectionSort": 2},
+                        headers=self._entetes()).raise_for_status()
+        precedent = None
+        for element in ordre:
+            params = {"after": precedent} if precedent else {}
+            self.client.put(f"{self.url}/library/collections/{cle}/items/{element}/move", params=params,
+                            headers=self._entetes()).raise_for_status()
+            precedent = element
+        self._noter(f"ordre posé dans la collection « {titre} » ({len(ordre)} éléments)")
+        return True
+
     def collection_illustree(self, cle: str) -> bool:
         """Vrai si la collection a déjà une affiche envoyée (la nôtre ou une posée à la main)."""
         affiches = self._get(f"/library/metadata/{cle}/posters").get("Metadata") or []

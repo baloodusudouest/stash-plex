@@ -111,6 +111,9 @@ class FauxPlex:
         self.affiches: dict[str, list[dict]] = {}      # clé Plex → affiches (ratingKey, selected)
         self.collections: dict[str, str] = {}          # titre de collection → clé Plex (créées par le faux Plex)
         self.fichiers: dict[str, bytes] = {}           # chemin → image servie (clé « key » d'une affiche)
+        self.details: dict[str, dict] = {}             # clé Plex → {"title", "file"} (pour les enfants d'une collection)
+        self.membres: dict[str, list[str]] = {}        # clé de collection → éléments, dans l'ordre
+        self.tri: dict[str, str] = {}                  # clé de collection → collectionSort
 
     def __call__(self, requete: httpx.Request) -> httpx.Response:
         chemin, params = requete.url.path, dict(requete.url.params)
@@ -133,12 +136,33 @@ class FauxPlex:
             return httpx.Response(200)
         if chemin == "/library/sections/3/all" and requete.method == "PUT":
             for k, v in params.items():               # comme Plex : une collection naît quand on la pose
-                if k.startswith("collection[") and v not in self.collections:
-                    self.collections[v] = str(5000 + len(self.collections))
+                if k.startswith("collection["):
+                    if v not in self.collections:
+                        self.collections[v] = str(5000 + len(self.collections))
+                    liste = self.membres.setdefault(self.collections[v], [])
+                    if params.get("id") not in liste:
+                        liste.append(params.get("id"))
+            return httpx.Response(200)
+        if chemin.startswith("/library/collections/") and chemin.endswith("/children"):
+            cle = chemin.split("/")[3]
+            meta = [{"ratingKey": k, "title": self.details.get(k, {}).get("title", k),
+                     "Media": [{"Part": [{"file": self.details.get(k, {}).get("file", "")}]}]}
+                    for k in self.membres.get(cle, [])]
+            return httpx.Response(200, json={"MediaContainer": {"Metadata": meta}})
+        if chemin.startswith("/library/collections/") and chemin.endswith("/move"):
+            _, _, _, cle, _, element, _ = chemin.split("/")
+            liste = self.membres[cle]
+            liste.remove(element)
+            apres = params.get("after")
+            liste.insert(liste.index(apres) + 1 if apres else 0, element)
+            return httpx.Response(200)
+        if chemin.endswith("/prefs") and requete.method == "PUT":
+            self.tri[chemin.split("/")[3]] = params.get("collectionSort", "")
             return httpx.Response(200)
         if chemin == "/library/sections/3/collections":
             titre = params.get("title", "")
-            meta = [{"ratingKey": c, "title": t} for t, c in self.collections.items() if titre.lower() in t.lower()]
+            meta = [{"ratingKey": c, "title": t, "collectionSort": self.tri.get(c, "0")}
+                    for t, c in self.collections.items() if titre.lower() in t.lower()]
             return httpx.Response(200, json={"MediaContainer": {"Metadata": meta}})
         if chemin.endswith("/posters"):
             cle = chemin.split("/")[3]

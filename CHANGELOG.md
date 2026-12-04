@@ -1,5 +1,9 @@
 # Changements
 
+## 0.6.0 — 05/12/2026
+- Film entier et parties ensemble : un film du dossier `movies` dont les parties existent (au moins deux, tous studios) rejoint la collection `Film: Titre` ; la collection prend sa couverture.
+- Ordre de la collection : tri personnalisé de Plex, film entier en tête (position 0), puis les parties dans l'ordre de leur numéro (chiffres ou romains). Reposé à chaque nouvel élément, seulement s'il a changé.
+
 ## 0.5.1 — 05/12/2026
 - Logos en SVG (cas courant des studios venus de StashDB, vu sur une vraie installation) : dessinés par resvg (`resvg-py`, sans dépendance système). Dessin d'affiche version 4.
 - `POST /stash/affiches/revoir` (jeton) : revoit l'affiche de toutes les scènes connues de Plex, une par seconde, sans attendre une actualisation de Plex (sa file peut rester bloquée par le scan d'une autre bibliothèque).

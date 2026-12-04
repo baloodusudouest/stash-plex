@@ -25,6 +25,24 @@ def titre_de_base(titre: str | None) -> str | None:
     return base if len(base) >= 3 else None
 
 
+ROMAINS = {"I": 1, "V": 5, "X": 10}
+
+
+def numero_partie(titre: str | None) -> int | None:
+    """« … Part 2 » → 2, « … Partie IV » → 4 ; None sans numéro de partie."""
+    m = MOTIF_PARTIE.match((titre or "").strip())
+    if not m:
+        return None
+    num = m.group("num").upper()
+    if num.isdigit():
+        return int(num)
+    total, precedent = 0, 0
+    for lettre in reversed(num):
+        v = ROMAINS[lettre]
+        total, precedent = (total - v, precedent) if v < precedent else (total + v, v)
+    return total
+
+
 def normaliser(titre: str) -> str:
     """Pour comparer deux titres : minuscules, sans ponctuation ni espaces multiples."""
     return " ".join(re.sub(r"[^\w]+", " ", (titre or "").lower()).split())

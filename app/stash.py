@@ -150,16 +150,18 @@ class Stash:
             self.cache.ecrire(cle, s)
         return s
 
-    def parties(self, studio_id: str, base: str) -> int:
-        """Nombre de scènes du même studio dont le titre est « <base> Part N » (ou Partie, Chapter, Episode…)."""
+    def parties(self, studio_id: str | None, base: str) -> int:
+        """Nombre de scènes dont le titre est « <base> Part N » (ou Partie, Chapter, Episode…), du même studio
+        (studio_id donné) ou de tous les studios (None : cas du film entier, dont le studio peut différer)."""
         cle = f"parties:{studio_id}:{base.lower()}"
         en_cache = self.cache.lire(cle)
         if en_cache is not None:
             return en_cache
         motif = ("(?i)^" + echapper(base) + r"[\s:,\-–—(]*\b(part|pt\.?|partie|chapter|chapitre|episode|ep\.?)"
                  r"\s*([0-9]+|[IVX]+)\b\)?\s*$")
-        f = {"title": {"value": motif, "modifier": "MATCHES_REGEX"},
-             "studios": {"value": [studio_id], "modifier": "INCLUDES"}}
+        f = {"title": {"value": motif, "modifier": "MATCHES_REGEX"}}
+        if studio_id:
+            f["studios"] = {"value": [studio_id], "modifier": "INCLUDES"}
         n = self.requete(REQ_COMPTE, {"f": f}).get("findScenes", {}).get("count") or 0
         self.cache.ecrire(cle, n)
         return n

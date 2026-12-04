@@ -103,3 +103,41 @@ def test_aucune_cle_dans_le_journal(caplog):
 
     import app.main  # noqa: F401  (règle les niveaux des journaux)
     assert logging.getLogger("httpx").getEffectiveLevel() >= logging.WARNING
+
+
+def test_film_entier_et_parties_dans_la_meme_collection_film_en_tete():
+    """Choix de Julien (05/12/2026) : film entier en position 0, puis les parties par numéro."""
+    stash = _stash_avec_parties()
+    stash.scenes.append(scene("25", "ft10.mp4", title="Forever Test Part 10"))
+    plex = FauxPlex({"201": "21", "202": "22", "205": "25", "300": "30"})
+    plex.details = {"201": {"title": "Forever Test Part 1", "file": "/x/scenes/ft1.mp4"},
+                    "202": {"title": "Forever Test Part 2", "file": "/x/scenes/ft2.mp4"},
+                    "205": {"title": "Forever Test Part 10", "file": "/x/scenes/ft10.mp4"},
+                    "300": {"title": "Forever Test", "file": "/x/movies/Forever Test/forever-test.mp4"}}
+    app, c = fabriquer(stash, plex)
+    app.state.plex.construire_index()
+    for sid in ("25", "22", "21", "30"):          # arrivées dans le désordre
+        c.get(f"/library/metadata/stash-{sid}")
+    for _ in range(8):
+        app.state.travaux.traiter_dus(float("inf"))
+    cle = plex.collections["Film: Forever Test"]
+    assert plex.membres[cle] == ["300", "201", "202", "205"]
+    assert plex.tri[cle] == "2"                    # tri personnalisé
+    assert app.state.travaux.jaquettes.trouvees == {"forever test": "movies"}
+
+
+def test_film_entier_sans_parties_pas_de_collection():
+    stash = FauxStash([scene("30", "seul.mp4", title="Film Seul",
+                             files=[{"path": "/d/movies/Film Seul/seul.mp4", "basename": "seul.mp4"}])])
+    plex = FauxPlex({"300": "30"})
+    app, c = fabriquer(stash, plex)
+    app.state.plex.construire_index()
+    c.get("/library/metadata/stash-30")
+    app.state.travaux.traiter_dus(float("inf"))
+    put = next(a for a in plex.ecritures() if a[1] == "/library/sections/3/all")
+    assert not any(v.startswith("Film: ") for v in put[2].values())
+
+
+def test_numero_partie():
+    from app.fiche import numero_partie
+    assert [numero_partie(t) for t in ("A Part 2", "A Partie IV", "A Pt. 10", "A Chapter IX", "A")] == [2, 4, 10, 9, None]
