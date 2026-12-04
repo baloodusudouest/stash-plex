@@ -8,7 +8,7 @@ from datetime import datetime
 from .config import IDENTIFIANT, Reglages
 
 MOTIF_CLE = re.compile(r"^stash-(\d+)$")
-VERSION_AFFICHE = 2   # change l'adresse de l'affiche quand son dessin change : Plex la retélécharge (2 = fond flou)
+from .affiche import VERSION as VERSION_AFFICHE   # dans l'adresse de l'affiche : un nouveau dessin = Plex la retélécharge
 
 
 # « Titre Part 2 », « Titre - Pt. 1 », « Titre: Partie II », « Titre Chapter 3 », « Titre Episode 4 »…

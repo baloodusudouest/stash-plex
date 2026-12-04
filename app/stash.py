@@ -18,7 +18,7 @@ CHAMPS_SCENE = """
   id code title date rating100 details director created_at organized
   paths { screenshot }
   tags { id name }
-  studio { id name parent_studio { id name } }
+  studio { id name image_path parent_studio { id name image_path } }
   performers { id name stash_ids { endpoint stash_id } }
   files { path basename }
 """
@@ -188,6 +188,29 @@ class Stash:
         resultat = ({x["id"] for x in p}, {x["id"] for x in t})
         self.cache.ecrire("favoris", resultat)
         return resultat
+
+    def logos(self, scene: dict) -> tuple[bytes | None, bytes | None]:
+        """(logo du réseau, logo du site) de la scène ; None quand Stash n'a que son image par défaut.
+
+        Sans réseau parent, le studio est son propre réseau : seul le logo du site (en bas) est donné."""
+        studio = scene.get("studio") or {}
+        parent = studio.get("parent_studio") or {}
+        return self._logo(parent.get("image_path")), self._logo(studio.get("image_path"))
+
+    def _logo(self, url: str | None) -> bytes | None:
+        if not url or "default=true" in url:
+            return None
+        cle = f"logo:{url}"
+        en_cache = self.cache.lire(cle)
+        if en_cache is not None:
+            return en_cache or None
+        try:
+            octets, type_ = self.image(url)
+        except StashInjoignable:
+            return None
+        octets = octets if type_.startswith("image/") and "svg" not in type_ else b""
+        self.cache.ecrire(cle, octets)
+        return octets or None
 
     def image(self, url: str) -> tuple[bytes, str]:
         """Télécharge une image de Stash (capture d'une scène)."""

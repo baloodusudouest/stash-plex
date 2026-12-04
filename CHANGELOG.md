@@ -1,5 +1,9 @@
 # Changements
 
+## 0.5.0 — 05/12/2026
+- Affiche des scènes : logo du réseau (studio parent) dans la bande du haut, logo du site (studio) dans celle du bas ; un logo sombre reçoit une pastille claire ; logos lus dans Stash (image par défaut et SVG ignorés). Une couverture déjà en hauteur (film entier) remplit le cadre, sans logo.
+- Dessin d'affiche version 3 : les affiches 2 (fond flou seul) envoyées par stash-plex sont remplacées ; adresse `?v=3`.
+
 ## 0.4.1 — 05/12/2026
 - Affiches : stash-plex reconnaît ses propres anciennes affiches (0.1, bandes noires, ou marque de version plus ancienne dans le commentaire JPEG) et les remplace par le dessin actuel (fond flou) ; une affiche posée à la main ou par un autre agent reste intacte. Vu sur une vraie installation : les affiches à bandes noires restaient choisies après la 0.3.0.
 
