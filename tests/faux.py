@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import io
 import json
+import re
 
 import httpx
 from PIL import Image
@@ -48,9 +49,17 @@ class FauxStash:
         corps = json.loads(requete.content)
         texte, var = corps["query"], corps.get("variables") or {}
         self.requetes.append(texte)
+        if "NomsDeFichiers" in texte:
+            page = var.get("p", 1)
+            morceau = self.scenes[(page - 1) * 1000: page * 1000]
+            return httpx.Response(200, json={"data": {"findScenes": {"scenes": morceau}}})
         if "findScenes" in texte:
-            valeur = var["f"]["path"]["value"]
-            trouves = [s for s in self.scenes if any(valeur in f["path"] for f in s["files"])]
+            filtre = var["f"]["path"]
+            if filtre["modifier"] == "MATCHES_REGEX":   # comme Stash : expression régulière sur le chemin
+                motif = re.compile(filtre["value"])
+                trouves = [s for s in self.scenes if any(motif.search(f["path"]) for f in s["files"])]
+            else:                                        # INCLUDES : découpe en mots, beaucoup de faux candidats
+                trouves = list(self.scenes)
             return httpx.Response(200, json={"data": {"findScenes": {"scenes": trouves}}})
         if "findScene(" in texte:
             s = next((s for s in self.scenes if s["id"] == var["id"]), None)

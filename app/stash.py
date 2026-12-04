@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import re
+import threading
 import time
 from dataclasses import dataclass, field
 
@@ -26,6 +28,10 @@ REQ_PAR_CHEMIN = (
     " findScenes(scene_filter: $f, filter: {per_page: 50}) { scenes {" + CHAMPS_SCENE + "} } }"
 )
 REQ_PAR_ID = "query SceneParId($id: ID) { findScene(id: $id) {" + CHAMPS_SCENE + "} }"
+REQ_NOMS = (
+    "query NomsDeFichiers($p: Int) { findScenes(filter: {per_page: 1000, page: $p, sort: \"id\", direction: ASC})"
+    " { scenes { id files { basename } } } }"
+)
 REQ_PERFORMERS_FAVORIS = (
     "query PerformersFavoris { findPerformers(performer_filter: {filter_favorites: true},"
     " filter: {per_page: -1}) { performers { id } } }"
@@ -33,6 +39,15 @@ REQ_PERFORMERS_FAVORIS = (
 REQ_TAGS_FAVORIS = (
     "query TagsFavoris { findTags(tag_filter: {favorite: true}, filter: {per_page: -1}) { tags { id } } }"
 )
+
+
+_SPECIAUX = re.compile(r"([.*+?^${}()|\[\]\\])")
+
+
+def echapper(texte: str) -> str:
+    """Échappe pour l'expression régulière de Stash (Go) : seulement les vrais caractères spéciaux.
+    re.escape de Python échappe aussi l'espace, que Go refuse."""
+    return _SPECIAUX.sub(r"\\\1", texte)
 
 
 @dataclass
@@ -54,8 +69,13 @@ class Stash:
     def __init__(self, url: str, cle: str = "", client: httpx.Client | None = None, cache_secondes: int = 300):
         self.url = url.rstrip("/")
         self.cle = cle
-        self.client = client or httpx.Client(timeout=10)
+        # Mesuré sur la vraie installation (déc. 2026) : 1000 scènes avec leurs fichiers ≈ 7 s,
+        # recherche par expression régulière sur 10 000 chemins ≈ 2 à 10 s → délai large.
+        self.client = client or httpx.Client(timeout=30)
         self.cache = _Cache(cache_secondes)
+        self.noms: dict[str, list[str]] | None = None   # nom de fichier → scènes ; None tant que non construit
+        self.noms_construits_a: float = 0.0
+        self._verrou_noms = threading.Lock()
 
     def _entetes(self) -> dict[str, str]:
         h = {"Content-Type": "application/json"}
@@ -78,11 +98,46 @@ class Stash:
             raise StashInjoignable(str(donnees["errors"])[:300])
         return donnees.get("data") or {}
 
+    def construire_noms(self) -> int:
+        """Index nom de fichier → scènes (toute la bibliothèque, par pages de 1000)."""
+        noms: dict[str, list[str]] = {}
+        page = 1
+        while True:
+            scenes = self.requete(REQ_NOMS, {"p": page}).get("findScenes", {}).get("scenes") or []
+            for s in scenes:
+                for f in s.get("files") or []:
+                    if f.get("basename"):
+                        noms.setdefault(f["basename"], []).append(str(s["id"]))
+            if len(scenes) < 1000:
+                break
+            page += 1
+        with self._verrou_noms:
+            self.noms, self.noms_construits_a = noms, time.time()
+        return len(noms)
+
+    def ids_par_nom(self, nom_fichier: str) -> list[str]:
+        """Identifiants des scènes dont un fichier porte EXACTEMENT ce nom.
+
+        Index en mémoire d'abord ; si le nom est absent (fichier récent) ou l'index pas encore prêt,
+        recherche par expression régulière ancrée (l'opérateur INCLUDES de Stash découpe en mots
+        et renvoie des dizaines de faux candidats : mesuré sur la vraie installation)."""
+        if self.noms is not None and nom_fichier in self.noms:
+            return list(dict.fromkeys(self.noms[nom_fichier]))
+        motif = "(^|/)" + echapper(nom_fichier) + "$"
+        f = {"path": {"value": motif, "modifier": "MATCHES_REGEX"}}
+        scenes = self.requete(REQ_PAR_CHEMIN, {"f": f}).get("findScenes", {}).get("scenes") or []
+        ids = [str(s["id"]) for s in scenes
+               if any((fi.get("basename") or "") == nom_fichier for fi in s.get("files") or [])]
+        for s in scenes:
+            self.cache.ecrire(f"scene:{s['id']}", s)
+        if ids and self.noms is not None:
+            with self._verrou_noms:
+                self.noms[nom_fichier] = ids
+        return ids
+
     def scenes_par_nom(self, nom_fichier: str) -> list[dict]:
         """Scènes dont un fichier porte EXACTEMENT ce nom (sans dossier)."""
-        f = {"path": {"value": nom_fichier, "modifier": "INCLUDES"}}
-        scenes = self.requete(REQ_PAR_CHEMIN, {"f": f}).get("findScenes", {}).get("scenes") or []
-        return [s for s in scenes if any((fi.get("basename") or "") == nom_fichier for fi in s.get("files") or [])]
+        return [s for s in (self.scene(i) for i in self.ids_par_nom(nom_fichier)) if s]
 
     def scene(self, scene_id: str) -> dict | None:
         cle = f"scene:{scene_id}"

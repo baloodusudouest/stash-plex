@@ -116,6 +116,12 @@ class Travaux:
         derniere_nuit = time.time()
         while not self._arret.wait(0.5):
             self.traiter_dus()
+            if time.time() - self.stash.noms_construits_a > 1800:   # noms de Stash : toutes les 30 min
+                try:
+                    self.stash.construire_noms()
+                except Exception as e:
+                    self.stash.noms_construits_a = time.time()       # pas de nouvel essai en boucle
+                    self.etat.erreur(f"index des noms de Stash : {e}")
             if self.plex and time.time() - derniere_nuit > 86400:
                 derniere_nuit = time.time()
                 try:
