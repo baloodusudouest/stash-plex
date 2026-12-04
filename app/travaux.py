@@ -198,7 +198,7 @@ class Travaux:
         if not capture or self.affiches_envoyees.get(sid) == cle:
             return
         image, _ = self.stash.image(capture)
-        self.plex.envoyer_affiche(sid, affiche(image))
+        self.plex.envoyer_affiche(sid, affiche(image, *self.stash.logos(scene or {})))
         self.affiches_envoyees[sid] = cle
         affiches = self.plex.affiches(sid) or []
         envoyee = next((str(a.get("ratingKey")) for a in reversed(affiches)

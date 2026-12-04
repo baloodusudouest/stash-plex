@@ -60,3 +60,38 @@ def test_ancienne_affiche_des_notres_remplacee_main_respectee():
     # pas de nouvel envoi en boucle pour la même scène
     app.state.travaux._affiche("1", envoyer=True)
     assert len([a for a in plex.ecritures() if a[1] == "/library/metadata/101/posters"]) == 1
+
+
+def _logo(couleur, taille=(400, 120)):
+    im = Image.new("RGBA", taille, (0, 0, 0, 0))
+    im.paste(Image.new("RGBA", (taille[0] - 40, taille[1] - 40), couleur), (20, 20))
+    sortie = io.BytesIO()
+    im.save(sortie, "PNG")
+    return sortie.getvalue()
+
+
+def test_logo_reseau_en_haut_site_en_bas():
+    capture = _image((60, 60, 60))
+    nu = Image.open(io.BytesIO(affiche(capture)))
+    avec = Image.open(io.BytesIO(affiche(capture, _logo((250, 40, 40, 255)), _logo((40, 250, 40, 255)))))
+    haut, bas = avec.getpixel((LARGEUR // 2, 230)), avec.getpixel((LARGEUR // 2, HAUTEUR - 230))
+    assert haut[0] > 200 and haut[1] < 100           # rouge (réseau) dans la bande du haut
+    assert bas[1] > 200 and bas[0] < 100             # vert (site) dans la bande du bas
+    assert nu.size == avec.size
+
+
+def test_logo_sombre_sur_pastille_claire():
+    avec = Image.open(io.BytesIO(affiche(_image((60, 60, 60)), _logo((10, 10, 10, 255)), None)))
+    # autour du logo noir : la pastille claire
+    assert sum(avec.getpixel((LARGEUR // 2 - 270, 234))) > 500
+
+
+def test_logo_illisible_ou_absent_sans_erreur():
+    assert affiche(_image((60, 60, 60)), b"<svg/>", None)
+    assert affiche(_image((60, 60, 60)), None, None)
+
+
+def test_couverture_en_hauteur_sans_logo():
+    couverture = _image((20, 120, 200), (600, 900))
+    a = Image.open(io.BytesIO(affiche(couverture, _logo((250, 40, 40, 255)), _logo((40, 250, 40, 255)))))
+    assert a.getpixel((LARGEUR // 2, 230))[2] > 150   # toujours la couverture bleue, pas de logo par-dessus

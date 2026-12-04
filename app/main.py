@@ -123,7 +123,7 @@ def creer_app(reglages: Reglages | None = None, stash: Stash | None = None, plex
         return conteneur([])
 
     # -- images (identifiants numériques seulement) -------------------------------------------------
-    def _capture(scene_id: int) -> bytes:
+    def _capture(scene_id: int, avec_scene: bool = False):
         # Ces adresses ne servent que si STASH_PLEX_ADRESSE est remplie (images proposées à Plex) ;
         # sinon elles restent fermées : personne sur le réseau ne lit les captures par ce biais.
         if not reglages.adresse:
@@ -133,7 +133,8 @@ def creer_app(reglages: Reglages | None = None, stash: Stash | None = None, plex
             url = ((scene or {}).get("paths") or {}).get("screenshot")
             if not url:
                 raise HTTPException(status_code=404, detail="pas de capture")
-            return stash.image(url)[0]
+            octets = stash.image(url)[0]
+            return (octets, scene) if avec_scene else octets
         except StashInjoignable:
             raise HTTPException(status_code=503, detail="Stash injoignable")
 
@@ -143,7 +144,8 @@ def creer_app(reglages: Reglages | None = None, stash: Stash | None = None, plex
 
     @app.get("/stash/scene/{scene_id}/affiche")
     def affiche_2_3(scene_id: int):
-        return Response(affiche(_capture(scene_id)), media_type="image/jpeg")
+        octets, scene = _capture(scene_id, avec_scene=True)
+        return Response(affiche(octets, *stash.logos(scene)), media_type="image/jpeg")
 
     # -- PlexSync -------------------------------------------------------------------------------------
     @app.post("/stash/scene/{scene_id}/actualiser", status_code=202)
