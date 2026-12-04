@@ -32,6 +32,7 @@ REQ_NOMS = (
     "query NomsDeFichiers($p: Int) { findScenes(filter: {per_page: 1000, page: $p, sort: \"id\", direction: ASC})"
     " { scenes { id files { basename } } } }"
 )
+REQ_COMPTE = "query Compte($f: SceneFilterType) { findScenes(scene_filter: $f, filter: {per_page: 0}) { count } }"
 REQ_PERFORMERS_FAVORIS = (
     "query PerformersFavoris { findPerformers(performer_filter: {filter_favorites: true},"
     " filter: {per_page: -1}) { performers { id } } }"
@@ -148,6 +149,31 @@ class Stash:
         if s:
             self.cache.ecrire(cle, s)
         return s
+
+    def parties(self, studio_id: str, base: str) -> int:
+        """Nombre de scènes du même studio dont le titre est « <base> Part N » (ou Partie, Chapter, Episode…)."""
+        cle = f"parties:{studio_id}:{base.lower()}"
+        en_cache = self.cache.lire(cle)
+        if en_cache is not None:
+            return en_cache
+        motif = ("(?i)^" + echapper(base) + r"[\s:,\-–—(]*\b(part|pt\.?|partie|chapter|chapitre|episode|ep\.?)"
+                 r"\s*([0-9]+|[IVX]+)\b\)?\s*$")
+        f = {"title": {"value": motif, "modifier": "MATCHES_REGEX"},
+             "studios": {"value": [studio_id], "modifier": "INCLUDES"}}
+        n = self.requete(REQ_COMPTE, {"f": f}).get("findScenes", {}).get("count") or 0
+        self.cache.ecrire(cle, n)
+        return n
+
+    def film_entier(self, base: str) -> str | None:
+        """Capture (couverture) d'un film entier du dossier « movies » portant exactement ce titre, s'il existe."""
+        f = {"title": {"value": "(?i)^" + echapper(base) + r"\s*$", "modifier": "MATCHES_REGEX"},
+             "path": {"value": "(^|/)movies/", "modifier": "MATCHES_REGEX"}}
+        scenes = self.requete(REQ_PAR_CHEMIN, {"f": f}).get("findScenes", {}).get("scenes") or []
+        for sc in scenes:
+            capture = (sc.get("paths") or {}).get("screenshot")
+            if capture:
+                return capture
+        return None
 
     def oublier(self, scene_id: str) -> None:
         self.cache.valeurs.pop(f"scene:{scene_id}", None)

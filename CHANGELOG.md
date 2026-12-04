@@ -1,5 +1,10 @@
 # Changements
 
+## 0.4.0 — 04/12/2026
+- Films reconstitués : une scène « Titre Part N » (ou Pt., Partie, Chapter, Episode) dont le studio a au moins deux parties de ce titre entre dans la collection `Film: Titre` (`STASH_PLEX_PREFIXE_FILM`).
+- Jaquette de la collection, sur un titre identique seulement : couverture du film entier s'il est dans le dossier `movies` de Stash, sinon TMDB (`STASH_PLEX_TMDB_CLE`, `include_adult`), sinon l'image composée par Plex. Une collection déjà illustrée (à la main ou par nous) n'est pas touchée.
+- Journaux : plus aucune adresse appelée n'est écrite par httpx (la clé TMDB passe dans l'adresse).
+
 ## 0.3.0 — 04/12/2026
 - Affiche : capture entière sur un fond flou et assombri tiré d'elle-même (au lieu de bandes noires), environ 0,1 s par image.
 - Adresse de l'affiche versionnée (`?v=2`) pour que Plex retélécharge le nouveau dessin ; l'affiche téléchargée par Plex chez le fournisseur est choisie avant celle envoyée (moins d'envois).

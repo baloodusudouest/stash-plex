@@ -26,6 +26,8 @@ class Reglages:
     prefixe_site: str = "Site: "
     prefixe_performer: str = "Performer: "
     prefixe_tag: str = ""
+    prefixe_film: str = "Film: "
+    tmdb_cle: str = ""             # clé v3 de TMDB (jaquettes des films regroupés) ; vide : TMDB n'est pas interrogé
     delai_regroupement: float = 10.0   # secondes avant d'actualiser une scène modifiée
     cache_secondes: int = 300
 
@@ -49,6 +51,8 @@ class Reglages:
             prefixe_site=e("STASH_PLEX_PREFIXE_SITE", "Site: "),
             prefixe_performer=e("STASH_PLEX_PREFIXE_PERFORMER", "Performer: "),
             prefixe_tag=e("STASH_PLEX_PREFIXE_TAG", ""),
+            prefixe_film=e("STASH_PLEX_PREFIXE_FILM", "Film: "),
+            tmdb_cle=e("STASH_PLEX_TMDB_CLE") or "",
             delai_regroupement=float(e("STASH_PLEX_DELAI", "10") or 10),
             cache_secondes=int(e("STASH_PLEX_CACHE", "300") or 300),
         )

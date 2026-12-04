@@ -10,6 +10,7 @@ Remplace l'ancien agent `StashPlexAgent.bundle`, qui repose sur le système d'ag
 - **Photos des performers** : Plex n'affiche que des images publiques ; stash-plex demande la photo aux stash-box configurées dans Stash (StashDB, puis ThePornDB) avec les clés de Stash. Un performer sans lien vers une stash-box reste sans photo.
 - **Affiche** : la capture de la scène, entière, au centre d'un fond flou tiré d'elle-même, au format 2:3 (Plex affiche les bibliothèques Films en hauteur).
 - **Collections**, posées par l'API locale de Plex (champ verrouillé, jamais retirées) : `Site: <studio>`, `Studio: <studio parent ou studio>`, `Performer: <nom>` pour les performers **favoris** de Stash, `<nom>` pour les tags **favoris**.
+- **Films reconstitués** : les scènes « Titre Part 1 », « Titre Part 2 »… d'un même studio forment la collection `Film: Titre`, illustrée par la couverture du film entier s'il est dans le dossier `movies`, sinon par TMDB (titre identique seulement).
 - **Stash injoignable** : réponse 503 à Plex, jamais une fiche vide.
 - **Lecture seule vers Stash** : aucune mutation GraphQL.
 
@@ -29,6 +30,8 @@ Voir `docker-compose.exemple.yml`. Variables :
 | `STASH_PLEX_ADRESSE` | Adresse de stash-plex vue par Plex ; vide : aucune image proposée et adresses d'images fermées |
 | `STASH_PLEX_JETON` | Jeton de PlexSync et de `/status` ; vide : portes fermées |
 | `STASH_PLEX_LECTURE_SEULE` | `1` : rien n'est écrit dans Plex (journal seulement) |
+| `STASH_PLEX_TMDB_CLE` | Clé v3 de TMDB pour les jaquettes des films reconstitués ; vide : TMDB n'est pas interrogé |
+| `STASH_PLEX_PREFIXE_FILM` | Préfixe des collections de films reconstitués (`Film: `) |
 | `STASH_PLEX_PHOTOS_ACTEURS` | `0` : pas de photos des performers (aucun appel aux stash-box) ; défaut `1` |
 | `STASH_PLEX_PREFIXE_STUDIO`, `_SITE`, `_PERFORMER`, `_TAG` | Préfixes des collections |
 | `STASH_PLEX_DELAI` | Secondes de regroupement avant d'actualiser une scène (10) |

@@ -9,7 +9,8 @@ from collections import deque
 
 from .affiche import affiche
 from .config import Reglages
-from .fiche import collections
+from .fiche import collections, normaliser, titre_de_base
+from .jaquettes import Jaquettes
 from .plex import Plex
 from .stash import Stash
 
@@ -36,11 +37,15 @@ class Etat:
 
 
 class Travaux:
-    def __init__(self, reglages: Reglages, stash: Stash, plex: Plex | None, etat: Etat):
+    def __init__(self, reglages: Reglages, stash: Stash, plex: Plex | None, etat: Etat,
+                 jaquettes: Jaquettes | None = None):
         self.reglages = reglages
         self.stash = stash
         self.plex = plex
         self.etat = etat
+        self.jaquettes = jaquettes or Jaquettes(stash, reglages.tmdb_cle)
+        self.films: dict[str, tuple[str, str, str]] = {}    # clé → (section, titre de la collection, base) à illustrer
+        self.films_faits: set[str] = set()                   # collections déjà traitées (illustrées ou sans source)
         self.en_attente: dict[tuple[str, str], tuple[float, int]] = {}   # (nature, scène) → (échéance, essai)
         self.affiches_envoyees: dict[str, str] = {}                      # scène → capture déjà envoyée
         self._verrou = threading.Lock()
@@ -79,6 +84,8 @@ class Travaux:
                     self._actualiser(sid)
                 elif nature == "affiche":
                     self._affiche(sid, envoyer=False)
+                elif nature == "jaquette":
+                    self._jaquette(sid, essai)
                 else:
                     self._poser(sid, essai)
             except Exception as e:   # une scène en échec ne bloque pas les autres
@@ -104,9 +111,47 @@ class Travaux:
         if not scene:
             return
         perf, tags = self.stash.favoris()
-        self.plex.poser_collections(sid, collections(scene, self.reglages, perf, tags))
+        film = self._film(scene)
+        self.plex.poser_collections(sid, collections(scene, self.reglages, perf, tags, film))
+        if film:
+            titre = self.reglages.prefixe_film + film
+            cle = normaliser(titre)
+            if cle not in self.films_faits and cle not in self.films:
+                self.films[cle] = (self.plex.element(sid, reconstruire=False)[1], titre, film)
+                with self._verrou:
+                    self.en_attente[("jaquette", cle)] = (time.monotonic() + 30.0, 0)
         self._affiche(sid, envoyer=True, scene=scene)
         self.verifier_affiche(sid)
+
+    def _film(self, scene: dict) -> str | None:
+        """Titre du film si la scène est une partie (« … Part N ») d'au moins deux parties du même studio."""
+        base = titre_de_base(scene.get("title"))
+        studio = (scene.get("studio") or {}).get("id")
+        if not base or not studio:
+            return None
+        return base if self.stash.parties(str(studio), base) >= 2 else None
+
+    def _jaquette(self, cle: str, essai: int) -> None:
+        infos = self.films.get(cle)
+        if not infos or not self.plex:
+            return
+        section, titre, base = infos
+        collection = self.plex.collection(section, titre)
+        if collection is None:                       # Plex n'a pas encore créé la collection
+            if essai < 3:
+                with self._verrou:
+                    self.en_attente[("jaquette", cle)] = (time.monotonic() + 60.0 * (essai + 1), essai + 1)
+            return
+        self.films.pop(cle, None)
+        self.films_faits.add(cle)
+        if self.plex.collection_illustree(str(collection["ratingKey"])):
+            return                                   # déjà illustrée (par nous ou à la main) : on n'y touche pas
+        trouvee = self.jaquettes.image(base)
+        if trouvee is None:
+            self.etat.douteuse(f"collection « {titre} » : aucune jaquette sûre (film entier, TMDB)")
+            return
+        octets, source = trouvee
+        self.plex.illustrer_collection(str(collection["ratingKey"]), affiche(octets), f"{titre} ({source})")
 
     def _affiche(self, sid: str, envoyer: bool, scene: dict | None = None) -> None:
         """Garantit qu'une affiche est CHOISIE dans Plex.

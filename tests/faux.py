@@ -47,6 +47,9 @@ class FauxStash:
         self.requetes: list[str] = []
         self.en_panne = False
 
+    def _filtrer(self, f: dict) -> list[dict]:
+        return _filtrer_scenes(self.scenes, f)
+
     def __call__(self, requete: httpx.Request) -> httpx.Response:
         if self.en_panne:
             return httpx.Response(502)
@@ -60,12 +63,9 @@ class FauxStash:
             morceau = self.scenes[(page - 1) * 1000: page * 1000]
             return httpx.Response(200, json={"data": {"findScenes": {"scenes": morceau}}})
         if "findScenes" in texte:
-            filtre = var["f"]["path"]
-            if filtre["modifier"] == "MATCHES_REGEX":   # comme Stash : expression régulière sur le chemin
-                motif = re.compile(filtre["value"])
-                trouves = [s for s in self.scenes if any(motif.search(f["path"]) for f in s["files"])]
-            else:                                        # INCLUDES : découpe en mots, beaucoup de faux candidats
-                trouves = list(self.scenes)
+            trouves = self._filtrer(var.get("f") or {})
+            if "Compte(" in texte:
+                return httpx.Response(200, json={"data": {"findScenes": {"count": len(trouves)}}})
             return httpx.Response(200, json={"data": {"findScenes": {"scenes": trouves}}})
         if "findScene(" in texte:
             s = next((s for s in self.scenes if s["id"] == var["id"]), None)
@@ -81,6 +81,27 @@ class FauxStash:
         return httpx.Response(400, json={"errors": [{"message": "inconnu"}]})
 
 
+def _regex_go(motif: str) -> re.Pattern:
+    """Les expressions de Stash (Go) commencent parfois par (?i) : même sens en Python."""
+    return re.compile(motif)
+
+
+def _filtrer_scenes(scenes: list[dict], f: dict) -> list[dict]:
+    trouves = list(scenes)
+    if "path" in f:
+        if f["path"]["modifier"] == "MATCHES_REGEX":     # comme Stash : expression régulière sur le chemin
+            motif = _regex_go(f["path"]["value"])
+            trouves = [s for s in trouves if any(motif.search(x["path"]) for x in s["files"])]
+        # INCLUDES : découpe en mots, beaucoup de faux candidats (tout est renvoyé)
+    if "title" in f:
+        motif = _regex_go(f["title"]["value"])
+        trouves = [s for s in trouves if motif.search(s.get("title") or "")]
+    if "studios" in f:
+        ids = set(f["studios"]["value"])
+        trouves = [s for s in trouves if (s.get("studio") or {}).get("id") in ids]
+    return trouves
+
+
 class FauxPlex:
     def __init__(self, elements: dict[str, str] | None = None):
         # clé Plex → identifiant de scène Stash
@@ -88,6 +109,7 @@ class FauxPlex:
         self.appels: list[tuple[str, str, dict]] = []
         self.refresh_404_une_fois: set[str] = set()
         self.affiches: dict[str, list[dict]] = {}      # clé Plex → affiches (ratingKey, selected)
+        self.collections: dict[str, str] = {}          # titre de collection → clé Plex (créées par le faux Plex)
 
     def __call__(self, requete: httpx.Request) -> httpx.Response:
         chemin, params = requete.url.path, dict(requete.url.params)
@@ -107,7 +129,14 @@ class FauxPlex:
                 return httpx.Response(404)
             return httpx.Response(200)
         if chemin == "/library/sections/3/all" and requete.method == "PUT":
+            for k, v in params.items():               # comme Plex : une collection naît quand on la pose
+                if k.startswith("collection[") and v not in self.collections:
+                    self.collections[v] = str(5000 + len(self.collections))
             return httpx.Response(200)
+        if chemin == "/library/sections/3/collections":
+            titre = params.get("title", "")
+            meta = [{"ratingKey": c, "title": t} for t, c in self.collections.items() if titre.lower() in t.lower()]
+            return httpx.Response(200, json={"MediaContainer": {"Metadata": meta}})
         if chemin.endswith("/posters"):
             cle = chemin.split("/")[3]
             liste = self.affiches.setdefault(cle, [])
