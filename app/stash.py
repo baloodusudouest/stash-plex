@@ -19,7 +19,7 @@ CHAMPS_SCENE = """
   paths { screenshot }
   tags { id name }
   studio { id name image_path parent_studio { id name image_path } }
-  performers { id name stash_ids { endpoint stash_id } }
+  performers { id name image_path stash_ids { endpoint stash_id } }
   files { path basename }
 """
 
@@ -190,6 +190,10 @@ class Stash:
         resultat = ({x["id"] for x in p}, {x["id"] for x in t})
         self.cache.ecrire("favoris", resultat)
         return resultat
+
+    def portrait(self, performer: dict) -> bytes | None:
+        """Photo du performer dans Stash (None si Stash n'a que son image par défaut)."""
+        return self._logo(performer.get("image_path"))
 
     def logos(self, scene: dict) -> tuple[bytes | None, bytes | None]:
         """(logo du réseau, logo du site) de la scène ; None quand Stash n'a que son image par défaut.

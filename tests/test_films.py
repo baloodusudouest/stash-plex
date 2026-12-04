@@ -141,3 +141,38 @@ def test_film_entier_sans_parties_pas_de_collection():
 def test_numero_partie():
     from app.fiche import numero_partie
     assert [numero_partie(t) for t in ("A Part 2", "A Partie IV", "A Pt. 10", "A Chapter IX", "A")] == [2, 4, 10, 9, None]
+
+
+def test_pochette_du_performer_favori():
+    """Choix de Julien (05/12/2026) : la collection d'un performer favori prend sa photo."""
+    sc = scene("1", "a.mp4")
+    sc["performers"][0]["image_path"] = "http://stash.test/performer/7/image?t=1"          # favori (faux Stash)
+    sc["performers"][1]["image_path"] = "http://stash.test/performer/8/image?default=true"  # pas favori
+    stash, plex = FauxStash([sc]), FauxPlex({"101": "1"})
+    app, c = fabriquer(stash, plex)
+    app.state.plex.construire_index()
+    c.get("/library/metadata/stash-1")
+    for _ in range(4):
+        app.state.travaux.traiter_dus(float("inf"))
+    cle = plex.collections["Performer: Personne Sept"]
+    assert any(a[0] == "POST" and a[1] == f"/library/metadata/{cle}/posters" for a in plex.ecritures())
+    assert [a["selected"] for a in plex.affiches[cle]] == [True]
+    # une seule fois, même si la scène est relue
+    c.get("/library/metadata/stash-1")
+    for _ in range(4):
+        app.state.travaux.traiter_dus(float("inf"))
+    assert len([a for a in plex.ecritures() if a[1] == f"/library/metadata/{cle}/posters"]) == 1
+
+
+def test_pochette_performer_posee_a_la_main_respectee():
+    sc = scene("1", "a.mp4")
+    sc["performers"][0]["image_path"] = "http://stash.test/performer/7/image"
+    stash, plex = FauxStash([sc]), FauxPlex({"101": "1"})
+    plex.collections["Performer: Personne Sept"] = "5000"
+    plex.affiches["5000"] = [{"ratingKey": "upload://posters/main", "selected": True}]
+    app, c = fabriquer(stash, plex)
+    app.state.plex.construire_index()
+    c.get("/library/metadata/stash-1")
+    for _ in range(4):
+        app.state.travaux.traiter_dus(float("inf"))
+    assert not [a for a in plex.ecritures() if a[1] == "/library/metadata/5000/posters"]

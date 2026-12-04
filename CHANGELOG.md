@@ -1,5 +1,8 @@
 # Changements
 
+## 0.7.0 — 05/12/2026
+- Collections des performers favoris : leur photo en pochette (celle de Stash, sinon celle de leur stash-box), mise au format 2:3 ; une seule fois par collection ; une pochette posée à la main est respectée.
+
 ## 0.6.0 — 05/12/2026
 - Film entier et parties ensemble : un film du dossier `movies` dont les parties existent (au moins deux, tous studios) rejoint la collection `Film: Titre` ; la collection prend sa couverture.
 - Ordre de la collection : tri personnalisé de Plex, film entier en tête (position 0), puis les parties dans l'ordre de leur numéro (chiffres ou romains). Reposé à chaque nouvel élément, seulement s'il a changé.
