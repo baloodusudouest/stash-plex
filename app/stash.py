@@ -19,7 +19,7 @@ CHAMPS_SCENE = """
   paths { screenshot }
   tags { id name }
   studio { id name parent_studio { id name } }
-  performers { id name }
+  performers { id name stash_ids { endpoint stash_id } }
   files { path basename }
 """
 

@@ -45,7 +45,10 @@ def test_fiche(client):
     assert m["title"] == "Titre 1" and m["year"] == 2024 and m["rating"] == 8.0
     assert m["studio"] == "Site Test"
     assert [g["tag"] for g in m["Genre"]] == ["Tag Un", "Tag Deux"]
-    assert all("thumb" not in r for r in m["Role"])          # photos des performers hors V1
+    roles = {r["tag"]: r.get("thumb") for r in m["Role"]}
+    assert roles == {"Personne Sept": "https://cdn.test/a-7.jpg",   # StashDB d'abord, photo en hauteur
+                     "Personne Huit": "https://cdn.test/b-8.jpg",   # sinon l'autre stash-box
+                     "Personne Neuf": None}                         # aucun lien : pas de photo
     assert m["thumb"] == "http://agent.test/stash/scene/1/affiche"
     assert app.state.travaux.taille == 1                       # pose des collections programmée
 
@@ -132,3 +135,49 @@ def test_nom_absent_de_l_index_puis_regex(faux_stash, faux_plex):
 def test_echappement_compatible_go():
     from app.stash import echapper
     assert echapper("a b (1).mp4") == "a b \\(1\\)\\.mp4"     # l'espace n'est pas échappé
+
+
+
+def test_photos_une_requete_par_boite_et_cache(faux_stash, faux_plex):
+    from tests.faux import FausseStashBox
+    boite = FausseStashBox()
+    app, c = fabriquer(faux_stash, faux_plex, boite=boite)
+    c.get("/library/metadata/stash-1")
+    hotes = sorted(h for h, _, _ in boite.requetes)
+    assert hotes == ["boite-b.test", "stashdb.org"]                  # une requête par stash-box, pas une par performer
+    assert dict((h, k) for h, k, _ in boite.requetes) == {"stashdb.org": "cle-a", "boite-b.test": "cle-b"}
+    c.get("/library/metadata/stash-2")
+    assert len(boite.requetes) == 2                                  # mêmes performers : tout vient du cache
+
+
+def test_stash_box_en_panne_fiche_sans_photo(faux_stash, faux_plex):
+    from tests.faux import FausseStashBox
+    boite = FausseStashBox()
+    boite.en_panne = True
+    app, c = fabriquer(faux_stash, faux_plex, boite=boite)
+    r = c.get("/library/metadata/stash-1")
+    assert r.status_code == 200
+    assert all("thumb" not in x for x in r.json()["MediaContainer"]["Metadata"][0]["Role"])
+    boite.en_panne = False                                           # échec non mis en cache : nouvel essai
+    r = c.get("/library/metadata/stash-1")
+    assert any("thumb" in x for x in r.json()["MediaContainer"]["Metadata"][0]["Role"])
+
+
+def test_cles_jamais_dans_status(faux_stash, faux_plex):
+    app, c = fabriquer(faux_stash, faux_plex)
+    c.get("/library/metadata/stash-1")
+    texte = c.get("/status", headers={"X-Stash-Plex-Jeton": JETON}).text
+    assert "cle-a" not in texte and "cle-b" not in texte and '"trouvees":2' in texte.replace(" ", "")
+
+
+def test_photos_desactivees(faux_stash, faux_plex):
+    app, c = fabriquer(faux_stash, faux_plex, photos_acteurs=False)
+    app.state  # noqa
+    from app.photos import Photos
+    assert Photos(None, actif=False).pour_scene({"performers": [{"id": "1", "stash_ids": [{"endpoint": "x"}]}]}) == {}
+
+
+def test_identifiant_stash_box_refuse_s_il_est_bizarre():
+    from app.photos import MOTIF_ID
+    assert MOTIF_ID.match("8f1c2a3b-0000-4000-8000-000000000000")
+    assert not MOTIF_ID.match('x") { id } mutation { y')

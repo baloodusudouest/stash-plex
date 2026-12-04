@@ -21,6 +21,7 @@ class Reglages:
     adresse: str = ""              # adresse de stash-plex vue par Plex, ex. http://nas:8108
     jeton: str = ""                # jeton de PlexSync et de /status ; vide = portes fermées
     lecture_seule: bool = False    # True : rien n'est écrit dans Plex
+    photos_acteurs: bool = True    # photos des performers demandées aux stash-box (StashDB, ThePornDB)
     prefixe_studio: str = "Studio: "
     prefixe_site: str = "Site: "
     prefixe_performer: str = "Performer: "
@@ -43,6 +44,7 @@ class Reglages:
             adresse=(e("STASH_PLEX_ADRESSE") or "").rstrip("/"),
             jeton=e("STASH_PLEX_JETON") or "",
             lecture_seule=_vrai(e("STASH_PLEX_LECTURE_SEULE")),
+            photos_acteurs=_vrai(e("STASH_PLEX_PHOTOS_ACTEURS", "1")),
             prefixe_studio=e("STASH_PLEX_PREFIXE_STUDIO", "Studio: "),
             prefixe_site=e("STASH_PLEX_PREFIXE_SITE", "Site: "),
             prefixe_performer=e("STASH_PLEX_PREFIXE_PERFORMER", "Performer: "),

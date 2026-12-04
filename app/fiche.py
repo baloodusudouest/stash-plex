@@ -28,7 +28,7 @@ def conteneur(metadonnees: list[dict]) -> dict:
                                "size": len(metadonnees), "Metadata": metadonnees}}
 
 
-def fiche(scene: dict, reglages: Reglages) -> dict:
+def fiche(scene: dict, reglages: Reglages, photos: dict[str, str] | None = None) -> dict:
     sid = str(scene["id"])
     m: dict = {
         "type": "movie",
@@ -63,7 +63,15 @@ def fiche(scene: dict, reglages: Reglages) -> dict:
     genres = [{"tag": t["name"]} for t in scene.get("tags") or [] if t.get("name")]
     if genres:
         m["Genre"] = genres
-    roles = [{"tag": p["name"]} for p in scene.get("performers") or [] if p.get("name")]  # sans photo (V1)
+    photos = photos or {}
+    roles = []
+    for p in scene.get("performers") or []:
+        if not p.get("name"):
+            continue
+        role = {"tag": p["name"]}
+        if photos.get(str(p.get("id"))):   # adresse publique (stash-box) : Plex refuse les adresses privées
+            role["thumb"] = photos[str(p["id"])]
+        roles.append(role)
     if roles:
         m["Role"] = roles
     return m
