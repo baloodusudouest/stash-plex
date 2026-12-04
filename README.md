@@ -57,6 +57,7 @@ PlexSync n'écrit rien dans Stash : il prévient seulement stash-plex, qui retro
 
 ## Suivi
 - `GET /health` : état, version, nombres (aucun nom).
+- `POST /stash/affiches/revoir` avec l'en-tête `X-Stash-Plex-Jeton` : après un changement de dessin, remplace les anciennes affiches de stash-plex sans attendre Plex.
 - `GET /status` avec l'en-tête `X-Stash-Plex-Jeton` : file d'attente, dernière erreur, correspondances douteuses, écritures récentes.
 
 ## Développement

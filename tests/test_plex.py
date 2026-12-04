@@ -122,3 +122,13 @@ def test_status(client):
     _, c = client
     corps = c.get("/status", headers={"X-Stash-Plex-Jeton": JETON}).json()
     assert {"correspondances_douteuses", "derniere_erreur", "file", "ecritures"} <= set(corps)
+
+
+def test_revoir_toutes_les_affiches(client, faux_plex):
+    app, c = client
+    app.state.plex.construire_index()
+    assert c.post("/stash/affiches/revoir").status_code == 403
+    r = c.post("/stash/affiches/revoir", headers={"X-Stash-Plex-Jeton": JETON})
+    assert r.status_code == 202 and r.json()["scenes"] == 2
+    app.state.travaux.traiter_dus(float("inf"))
+    assert all(any(a["selected"] for a in faux_plex.affiches[k]) for k in ("101", "102"))

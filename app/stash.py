@@ -208,7 +208,7 @@ class Stash:
             octets, type_ = self.image(url)
         except StashInjoignable:
             return None
-        octets = octets if type_.startswith("image/") and "svg" not in type_ else b""
+        octets = octets if type_.startswith("image/") else b""   # SVG compris : affiche.py le dessine
         self.cache.ecrire(cle, octets)
         return octets or None
 

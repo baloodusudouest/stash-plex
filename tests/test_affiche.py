@@ -88,7 +88,17 @@ def test_logo_sombre_sur_pastille_claire():
 
 def test_logo_illisible_ou_absent_sans_erreur():
     assert affiche(_image((60, 60, 60)), b"<svg/>", None)
+    assert affiche(_image((60, 60, 60)), b"\x00\x01pas une image", None)
     assert affiche(_image((60, 60, 60)), None, None)
+
+
+def test_logo_svg_dessine():
+    """Les logos de studios de StashDB sont souvent en SVG (vu le 05/12/2026)."""
+    svg = (b'<?xml version="1.0"?><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 300 80">'
+           b'<rect x="10" y="10" width="280" height="60" fill="#e02020"/></svg>')
+    a = Image.open(io.BytesIO(affiche(_image((60, 60, 60)), svg, None)))
+    haut = a.getpixel((LARGEUR // 2, 234))
+    assert haut[0] > 200 and haut[1] < 80
 
 
 def test_couverture_en_hauteur_sans_logo():
