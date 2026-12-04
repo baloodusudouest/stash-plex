@@ -1,0 +1,48 @@
+# Publie le plugin PlexSync 2 comme source de plugins de Stash (Réglages › Plugins › Available Plugins › Add source) :
+#   https://raw.githubusercontent.com/baloodusudouest/stash-plex/index/index.yml
+# À chaque push sur main qui touche plugin/, construit PlexSync.zip et index.yml et les pousse sur la branche « index ».
+name: Plugin Stash
+on:
+  push:
+    branches: [main]
+    paths: ["plugin/**", ".github/workflows/plugin.yml"]
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  index:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Paquet et index
+        run: |
+          set -eu
+          mkdir -p sortie
+          version=$(sed -n 's/^version: *//p' plugin/PlexSync/PlexSync.yml)
+          court=$(git rev-parse --short HEAD)
+          date=$(TZ=UTC git log -1 --format=%cd --date=format-local:'%Y-%m-%d %H:%M:%S')
+          (cd plugin/PlexSync && zip -q -X -r ../../sortie/PlexSync.zip PlexSync.yml PlexSync.py)
+          somme=$(sha256sum sortie/PlexSync.zip | cut -d' ' -f1)
+          cat > sortie/index.yml <<EOF
+          - id: PlexSync
+            name: Plex Sync (stash-plex)
+            metadata:
+              description: Prévient stash-plex quand une scène change ; stash-plex demande à Plex de relire sa fiche. N'écrit rien dans Stash.
+            version: ${version}-${court}
+            date: "${date}"
+            path: PlexSync.zip
+            sha256: ${somme}
+          EOF
+          sed -i 's/^          //' sortie/index.yml
+          cat sortie/index.yml
+          python3 -c "import yaml,sys; d=yaml.safe_load(open('sortie/index.yml')); assert d[0]['id']=='PlexSync'"
+      - name: Branche index
+        run: |
+          set -eu
+          cd sortie
+          git init -q -b index
+          git config user.name "github-actions"
+          git config user.email "github-actions@users.noreply.github.com"
+          git add index.yml PlexSync.zip
+          git commit -q -m "Plugin PlexSync ${GITHUB_SHA::7}"
+          git push -q -f "https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/${{ github.repository }}" index
