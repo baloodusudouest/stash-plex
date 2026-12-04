@@ -112,7 +112,7 @@ class Travaux:
         """Garantit qu'une affiche est CHOISIE dans Plex.
 
         Une affiche déjà choisie (par Plex ou à la main) est respectée. Sinon : celle envoyée par stash-plex
-        (upload://) si elle existe, puis celle que Plex a téléchargée chez le fournisseur ; en dernier recours,
+        celle que Plex a téléchargée chez le fournisseur, puis celle envoyée par stash-plex (upload://) ; en dernier recours,
         envoi de la capture recadrée (une seule fois par scène, pour ne pas empiler les affiches)."""
         affiches = self.plex.affiches(sid)
         if affiches is None:
@@ -120,8 +120,9 @@ class Travaux:
         if any(str(a.get("selected")) in ("1", "True", "true") for a in affiches):
             return
         adresses = [str(a.get("ratingKey") or "") for a in affiches]
-        choix = next((u for u in adresses if u.startswith("upload://")), None) \
-            or next((u for u in adresses if u.startswith("metadata://")), None)
+        # D'abord l'affiche que Plex a téléchargée chez le fournisseur (même dessin, aucun envoi), puis l'envoyée.
+        choix = next((u for u in adresses if u.startswith("metadata://")), None) \
+            or next((u for u in adresses if u.startswith("upload://")), None)
         if choix is None and envoyer:
             scene = scene or self.stash.scene(sid)
             capture = ((scene or {}).get("paths") or {}).get("screenshot")
