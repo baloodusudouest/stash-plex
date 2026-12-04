@@ -28,7 +28,13 @@ def scene(sid: str, nom: str, **autres) -> dict:
         "organized": True, "paths": {"screenshot": f"http://stash.test/scene/{sid}/screenshot"},
         "tags": [{"id": "1", "name": "Tag Un"}, {"id": "2", "name": "Tag Deux"}],
         "studio": {"id": "10", "name": "Site Test", "parent_studio": {"id": "11", "name": "Réseau Test"}},
-        "performers": [{"id": "7", "name": "Personne Sept"}, {"id": "8", "name": "Personne Huit"}],
+        "performers": [
+            {"id": "7", "name": "Personne Sept", "stash_ids": [
+                {"endpoint": "https://boite-b.test/graphql", "stash_id": "b-7"},
+                {"endpoint": "https://stashdb.org/graphql", "stash_id": "a-7"}]},
+            {"id": "8", "name": "Personne Huit", "stash_ids": [
+                {"endpoint": "https://boite-b.test/graphql", "stash_id": "b-8"}]},
+            {"id": "9", "name": "Personne Neuf", "stash_ids": []}],
         "files": [{"path": f"/donnees/{nom}", "basename": nom}],
     }
     s.update(autres)
@@ -64,6 +70,10 @@ class FauxStash:
         if "findScene(" in texte:
             s = next((s for s in self.scenes if s["id"] == var["id"]), None)
             return httpx.Response(200, json={"data": {"findScene": s}})
+        if "StashBoxes" in texte:
+            return httpx.Response(200, json={"data": {"configuration": {"general": {"stashBoxes": [
+                {"endpoint": "https://boite-b.test/graphql", "api_key": "cle-b"},
+                {"endpoint": "https://stashdb.org/graphql", "api_key": "cle-a"}]}}}})
         if "findPerformers" in texte:
             return httpx.Response(200, json={"data": {"findPerformers": {"performers": [{"id": "7"}]}}})
         if "findTags" in texte:
@@ -114,3 +124,27 @@ class FauxPlex:
 
     def ecritures(self) -> list[tuple[str, str, dict]]:
         return [a for a in self.appels if a[0] in ("PUT", "POST")]
+
+
+class FausseStashBox:
+    """StashDB / ThePornDB : findPerformer(id) avec des alias p0, p1…"""
+
+    def __init__(self):
+        self.requetes: list[tuple[str, str, str]] = []
+        self.en_panne = False
+
+    def __call__(self, requete: httpx.Request) -> httpx.Response:
+        if self.en_panne:
+            return httpx.Response(503)
+        texte = json.loads(requete.content)["query"]
+        self.requetes.append((requete.url.host, requete.headers.get("ApiKey"), texte))
+        donnees = {}
+        for alias, ident in re.findall(r'(p\d+): findPerformer\(id: "([^"]+)"\)', texte):
+            if ident.startswith("a-"):
+                donnees[alias] = {"images": [{"url": f"https://cdn.test/{ident}-large.jpg", "width": 800, "height": 400},
+                                             {"url": f"https://cdn.test/{ident}.jpg", "width": 400, "height": 600}]}
+            elif ident == "b-8":
+                donnees[alias] = {"images": [{"url": "https://cdn.test/b-8.jpg", "width": 300, "height": 450}]}
+            else:
+                donnees[alias] = None
+        return httpx.Response(200, json={"data": donnees})

@@ -1,5 +1,8 @@
 # Changements
 
+## 0.2.0 — 04/12/2026
+- Photos des performers : adresse publique demandée aux stash-box configurées dans Stash (StashDB d'abord, puis ThePornDB), une requête par stash-box et par fiche, cache 7 jours (1 jour pour une absence). Le transcodeur photo de Plex refuse les adresses privées : une photo locale de Stash ne s'afficherait pas. Clés lues dans Stash, jamais écrites dans un journal ni dans `/status`. `STASH_PLEX_PHOTOS_ACTEURS=0` coupe tout appel aux stash-box.
+
 ## 0.1.1 — 04/12/2026
 - Affiche : stash-plex vérifie qu'une affiche est **choisie** dans Plex (vu sur une vraie installation : Plex gardait l'affiche du fournisseur et celle envoyée sans en choisir aucune, d'où une image cassée). Une affiche choisie à la main est respectée ; l'envoi de la capture n'a lieu que si Plex n'a aucune affiche. Nouvelle vérification 2 min après chaque fiche servie.
 - Collections : jusqu'à 6 essais (30 s à 8 min) le temps que Plex crée l'élément ; au-delà, ligne « douteuse » dans `/status`.

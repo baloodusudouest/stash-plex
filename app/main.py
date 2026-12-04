@@ -13,6 +13,7 @@ from . import __version__
 from .affiche import affiche
 from .config import IDENTIFIANT, Reglages
 from .fiche import conteneur, fiche, scene_de_cle
+from .photos import Photos
 from .plex import Plex
 from .stash import Stash, StashInjoignable
 from .travaux import Etat, Travaux
@@ -26,11 +27,12 @@ def _nom_fichier(chemin: str) -> str:
 
 
 def creer_app(reglages: Reglages | None = None, stash: Stash | None = None, plex: Plex | None = None,
-              fil_de_fond: bool = True) -> FastAPI:
+              fil_de_fond: bool = True, photos: Photos | None = None) -> FastAPI:
     reglages = reglages or Reglages.depuis_environnement()
     stash = stash or Stash(reglages.stash_url, reglages.stash_cle, cache_secondes=reglages.cache_secondes)
     if plex is None and reglages.plex_actif:
         plex = Plex(reglages.plex_url, reglages.plex_jeton, reglages.lecture_seule)
+    photos = photos or Photos(stash, actif=reglages.photos_acteurs)
     etat = Etat()
     travaux = Travaux(reglages, stash, plex, etat)
 
@@ -110,7 +112,7 @@ def creer_app(reglages: Reglages | None = None, stash: Stash | None = None, plex
             raise HTTPException(status_code=404, detail="scène absente de Stash")
         etat.fiches_servies += 1
         travaux.poser(sid)
-        return conteneur([fiche(scene, reglages)])
+        return conteneur([fiche(scene, reglages, photos.pour_scene(scene))])
 
     @app.get("/library/metadata/{rating_key}/extras")
     def extras(rating_key: str):
@@ -162,6 +164,9 @@ def creer_app(reglages: Reglages | None = None, stash: Stash | None = None, plex
                 "noms_stash": len(stash.noms or {}),
                 "file": travaux.taille, "fiches_servies": etat.fiches_servies, "erreurs": etat.erreurs,
                 "derniere_erreur": etat.derniere_erreur, "correspondances_douteuses": list(etat.douteuses),
+                "photos_acteurs": {"actif": photos.actif, "en_cache": len(photos.cache),
+                                   "trouvees": sum(1 for v in photos.cache.values() if v[1]),
+                                   "demandes": photos.demandes, "echecs": photos.echecs},
                 "ecritures": list(plex.ecritures[-50:]) if plex else []}
 
     return app

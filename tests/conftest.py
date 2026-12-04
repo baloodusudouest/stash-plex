@@ -6,7 +6,8 @@ from app.config import Reglages
 from app.main import creer_app
 from app.plex import Plex
 from app.stash import Stash
-from tests.faux import FauxPlex, FauxStash, scene
+from app.photos import Photos
+from tests.faux import FauxPlex, FausseStashBox, FauxStash, scene
 
 JETON = "jeton-de-test"
 
@@ -22,12 +23,13 @@ def faux_plex():
     return FauxPlex({"101": "1", "102": "2"})
 
 
-def fabriquer(faux_stash, faux_plex, **reglages):
+def fabriquer(faux_stash, faux_plex, boite=None, **reglages):
     r = Reglages(stash_url="http://stash.test", plex_url="http://plex.test", plex_jeton="p",
                  adresse="http://agent.test", jeton=JETON, delai_regroupement=0, **reglages)
     stash = Stash(r.stash_url, client=httpx.Client(transport=httpx.MockTransport(faux_stash)))
     plex = Plex(r.plex_url, r.plex_jeton, r.lecture_seule, client=httpx.Client(transport=httpx.MockTransport(faux_plex)))
-    app = creer_app(r, stash, plex, fil_de_fond=False)
+    photos = Photos(stash, client=httpx.Client(transport=httpx.MockTransport(boite or FausseStashBox())))
+    app = creer_app(r, stash, plex, fil_de_fond=False, photos=photos)
     return app, TestClient(app)
 
 
