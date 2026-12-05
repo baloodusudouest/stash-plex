@@ -1,4 +1,4 @@
-"""Bobine 0.4.1 : règles de titre, propositions, mesures, écritures et garde-fous. Sans réseau.
+"""Bobine 0.4.2 : règles de titre, propositions, mesures, écritures et garde-fous. Sans réseau.
 
 Titres, studios et identifiants inventés (dépôt public)."""
 
@@ -307,6 +307,7 @@ PAGE_FILM_2 = """<title>Démolis-moi!: Gay Erotic Video Index</title>
 def test_recherche_ambigue_et_studio(tmp_path, monkeypatch):
     monkeypatch.setattr(bobine.time, "sleep", lambda s: None)
     monkeypatch.setattr(bobine, "FICHIER_EXEMPLE_GEVI", str(tmp_path / "ex.html"))
+    monkeypatch.setattr(bobine, "FICHIER_EXEMPLE_RECHERCHE", str(tmp_path / "rech.txt"))
     page = json.dumps({"data": [[0, "<a href='/video/1'>Film</a>", "", "<a href='company/1'>Studio Un</a>"],
                                 [1, "<a href='/video/2'>Film (2010)</a>", "", "<a href='company/2'>Studio Deux</a>"]]})
     etat = {"appels": 0, "erreurs": 0}
@@ -315,9 +316,36 @@ def test_recherche_ambigue_et_studio(tmp_path, monkeypatch):
                                  "Studio Deux") == "2"
 
 
+def test_recherche_reponse_inattendue_gardee(tmp_path, monkeypatch):
+    monkeypatch.setattr(bobine.time, "sleep", lambda s: None)
+    monkeypatch.setattr(bobine, "FICHIER_EXEMPLE_RECHERCHE", str(tmp_path / "rech.txt"))
+    monkeypatch.setattr(bobine, "FICHIER_EXEMPLE_GEVI", str(tmp_path / "ex.html"))
+    etat = {"appels": 0, "erreurs": 0}
+    assert bobine.recherche_gevi(bobine.Cache(str(tmp_path / "c.json")), "Film Inconnu", etat,
+                                 lambda u: "<html>Just a moment...</html>") is None
+    assert etat["recherches_autres"] == 1 and "Just a moment" in (tmp_path / "rech.txt").read_text()
+
+
+def test_entetes_de_la_recherche(monkeypatch, tmp_path):
+    vus = {}
+
+    class Rep:
+        def __enter__(self): return self
+        def __exit__(self, *a): return False
+        def read(self, n): return b'{"data": []}'
+
+    def ouvrir(req, timeout=0):
+        vus.update(dict(req.header_items()))
+        return Rep()
+    monkeypatch.setattr(bobine.urllib.request, "urlopen", ouvrir)
+    bobine.page_gevi("https://gayeroticvideoindex.com/shtt?x=1", entetes=bobine.ENTETES_RECHERCHE)
+    assert vus.get("X-requested-with") == "XMLHttpRequest" and "search" in vus.get("Referer", "")
+
+
 def test_chercher_films_entiers(tmp_path, monkeypatch):
     monkeypatch.setattr(bobine.time, "sleep", lambda s: None)
     monkeypatch.setattr(bobine, "FICHIER_EXEMPLE_GEVI", str(tmp_path / "ex.html"))
+    monkeypatch.setattr(bobine, "FICHIER_EXEMPLE_RECHERCHE", str(tmp_path / "rech.txt"))
     e = "https://www.gayeroticvideoindex.com/episode/"
     sc = [entier(9, "Démolis-moi!", STUDIO_A),
           scene(1, "Ana et Beto", urls=[e + "70"]),                                     # par adresse
@@ -433,6 +461,8 @@ def isole(tmp_path, monkeypatch):
     def pas_de_reseau(url, delai=20):
         raise OSError("réseau coupé dans les tests")
     monkeypatch.setattr(bobine, "page_gevi", pas_de_reseau)
+    monkeypatch.setattr(bobine, "FICHIER_EXEMPLE_GEVI", str(tmp_path / "ex.html"))
+    monkeypatch.setattr(bobine, "FICHIER_EXEMPLE_RECHERCHE", str(tmp_path / "rech.txt"))
     return tmp_path
 
 

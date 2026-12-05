@@ -40,7 +40,7 @@ import urllib.parse
 import urllib.request
 from datetime import datetime, timezone
 
-VERSION = "0.4.1"
+VERSION = "0.4.2"
 ID_PLUGIN = "Bobine"
 DOSSIER = os.path.dirname(os.path.abspath(__file__))
 FICHIER_PROPOSITIONS = os.path.join(DOSSIER, "propositions.json")
@@ -75,7 +75,7 @@ MOTS_PARTIE = r"part|pt\.?|partie|chapter|chapitre|episode|ep\.?"
 MOTIF_PARTIE = re.compile(
     r"^(?P<base>.+?)[\s:,\-–—(]*\b(?P<mot>" + MOTS_PARTIE + r")\s*(?P<num>\d+|[IVX]+)\b\)?\s*$", re.I)
 MOTS_SERIE = {"episode", "ep", "ep."}
-# « Azur Scene 2 », « Voyage 1, Scene 5 », « Ana & Beto, Sc. 6-1: … » : peut créer depuis 0.3.0.
+# « Titre Scene 2 », « Titre 1, Scene 5 », « Titre, Sc. 6-1: … » : peut créer depuis 0.3.0.
 MOTIF_SCENE = re.compile(r"^(?P<base>.+?)[\s:,\-–—(]*\b(?:scene|sc\.?)\s*(?P<num>\d+)(?:-\d+)?\b.*$", re.I)
 ROMAINS = {"I": 1, "V": 5, "X": 10}
 MOTIF_ANNEE = re.compile(r"\(\s*(?:19|20)\d{2}\s*\)")
@@ -113,8 +113,7 @@ def est_serie(titre: str | None) -> bool:
 
 
 def base_scene(titre: str | None) -> tuple[str, int] | None:
-    """« Azur Scene 2 » → (« Azur », 2) ; le numéro de volume est gardé (« Numéro 5 » ≠ « Numéro 23 »,
-    « Titre 2 » ≠ « Titre »)."""
+    """« Titre Scene 2 » → (« Titre », 2) ; le numéro de volume est gardé (« Titre 5 » ≠ « Titre 23 »)."""
     m = MOTIF_SCENE.match((titre or "").strip())
     if not m:
         return None
@@ -497,13 +496,18 @@ MOTIF_RESULTAT_GEVI = re.compile(
     r"""href=['"](?:https?://(?:www\.)?gayeroticvideoindex\.com)?/?video/(\d+)['"][^>]*>\s*(?:<[^>]+>\s*)*([^<]{2,200})<""",
     re.I)
 FICHIER_EXEMPLE_GEVI = os.path.join(DOSSIER, "gevi-exemple.html")
+FICHIER_EXEMPLE_RECHERCHE = os.path.join(DOSSIER, "gevi-recherche-exemple.txt")
+# En-têtes d'un appel fait par la page de recherche elle-même (jQuery / DataTables).
+ENTETES_RECHERCHE = {"Accept": "application/json, text/javascript, */*; q=0.01", "X-Requested-With": "XMLHttpRequest",
+                     "Referer": "https://gayeroticvideoindex.com/search"}
 
 
-def page_gevi(url: str, delai: int = 20, donnees: dict | None = None) -> str:
+def page_gevi(url: str, delai: int = 20, donnees: dict | None = None, entetes: dict | None = None) -> str:
     """Page GEVI lue directement (aucun scraper de Stash ne lit le film d'un épisode). Le contenu est dans la page ;
     l'avertissement « 18 ans » ne fait que le masquer à l'affichage."""
     corps = urllib.parse.urlencode(donnees).encode() if donnees else None
-    req = urllib.request.Request(url, data=corps, headers={"User-Agent": UA_NAVIGATEUR, "Accept": "text/html"})
+    req = urllib.request.Request(url, data=corps, headers={"User-Agent": UA_NAVIGATEUR, "Accept": "text/html",
+                                                           **(entetes or {})})
     with urllib.request.urlopen(req, timeout=delai) as r:
         return r.read(2_000_000).decode("utf-8", "replace")
 
@@ -577,9 +581,13 @@ def recherche_gevi(cache: Cache, titre: str, etat: dict, lire=None, studio: str 
 
     def analyser(texte: str) -> str:
         try:
-            lignes = json.loads(texte).get("data") or []
+            reponse = json.loads(texte)
+            lignes = reponse.get("data") or []
+            etat["recherches_json"] = etat.get("recherches_json", 0) + 1
+            etat["recherches_resultats"] = etat.get("recherches_resultats", 0) + (1 if lignes else 0)
         except (ValueError, AttributeError):
             lignes = [[0, texte, "", ""]]
+            etat["recherches_autres"] = etat.get("recherches_autres", 0) + 1
         trouves = {}
         for ligne in lignes:
             cellules = [str(c or "") for c in ligne]
@@ -592,8 +600,18 @@ def recherche_gevi(cache: Cache, titre: str, etat: dict, lire=None, studio: str 
             # Plusieurs films du même titre : celui du studio du film entier, s'il est seul.
             meme = {v for v, s in trouves.items() if s and (normaliser(studio) in s or s in normaliser(studio))}
             trouves = {v: trouves[v] for v in meme}
-        return next(iter(trouves)) if len(trouves) == 1 else ""
-    return lire_page(cache, f"gevi-recherche2:{voulu}", url, etat, analyser, lire)
+        video = next(iter(trouves)) if len(trouves) == 1 else ""
+        if not video and not etat.get("exemple_recherche"):
+            # Première réponse sans film reconnu : gardée telle quelle pour l'examiner.
+            etat["exemple_recherche"] = titre
+            try:
+                with open(FICHIER_EXEMPLE_RECHERCHE, "w", encoding="utf-8") as f:
+                    f.write(f"{titre}\n{url}\n\n{texte[:20000]}")
+            except OSError:
+                pass
+        return video
+    lecteur = lire or (lambda u: page_gevi(u, entetes=ENTETES_RECHERCHE))
+    return lire_page(cache, f"gevi-recherche3:{voulu}", url, etat, analyser, lecteur)
 
 
 def film_gevi(cache: Cache, url: str, etat: dict, lire=None) -> dict | None:
@@ -726,6 +744,10 @@ def tache_calculer(stash: Connexion, cache: Cache | None = None) -> dict:
     gevi.update({"pages_lues": etat_gevi["appels"], "erreurs": etat_gevi["erreurs"],
                  "derniere_erreur": etat_gevi.get("derniere_erreur"),
                  "exemple_page_sans_film": etat_gevi.get("exemple_garde"),
+                 "recherches_json": etat_gevi.get("recherches_json", 0),
+                 "recherches_avec_resultats": etat_gevi.get("recherches_resultats", 0),
+                 "recherches_non_json": etat_gevi.get("recherches_autres", 0),
+                 "exemple_recherche": etat_gevi.get("exemple_recherche"),
                  "scenes_titre_sans_rapport": sum(1 for p in propositions for sc in p["scenes"]
                                                   if sc["indice"] in ("gevi", "gevi_acteurs"))})
     if gevi["erreurs"]:
@@ -784,6 +806,11 @@ def ecrire_resume(resume: dict, propositions: list[dict]) -> None:
                  f"lues, {g['erreurs']} erreurs) ; {g['scenes_titre_sans_rapport']} scènes rangées par GEVI ; "
                  f"films entiers sans scène : {r['films_entiers_seuls']}, trouvés sur GEVI {r['trouves_sur_gevi']}, "
                  f"scènes retrouvées par adresse {r['par_adresse']}, par acteurs {r['par_acteurs']}")
+    journal("i", f"Bobine : recherche GEVI — réponses JSON {g['recherches_json']} (dont {g['recherches_avec_resultats']} "
+                 f"avec au moins un film), autres réponses {g['recherches_non_json']}")
+    if g.get("exemple_recherche"):
+        journal("w", f"Bobine : recherche GEVI — première réponse sans film reconnu (« {g['exemple_recherche']} ») "
+                     f"gardée dans {FICHIER_EXEMPLE_RECHERCHE}")
     for e in r["exemples"][:5]:
         journal("i", f"Bobine : exemple recherche GEVI — « {e['film']} » : {', '.join(e['scenes'])}")
     if g.get("exemple_page_sans_film"):

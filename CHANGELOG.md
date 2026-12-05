@@ -1,7 +1,12 @@
 # Changements
 
+## Plugin Bobine 0.4.2 — 05/12/2026
+- Mesure 0.4.0 en vrai (51 min) : 634 films, 597 sûrs ; GEVI par les épisodes : 200 épisodes sur 820 avec leur film, 43 films, 90 scènes au titre sans rapport rangées ; **recherche des films entiers : 0 trouvé sur 851, sans erreur**.
+- Recherche GEVI : l'appel `shtt` part avec les en-têtes d'un appel de la page elle-même (`X-Requested-With`, `Referer`, `Accept` JSON) ; nouvelle clé de cache (les absences de 0.4.0 sont ignorées) ; le journal compte les réponses JSON, celles avec au moins un film et les autres ; la première réponse sans film reconnu est gardée dans `gevi-recherche-exemple.txt`.
+- Dépôt public : vrais titres et studios retirés du CHANGELOG, de REPRISE, des commentaires et des tests (exemples inventés) ; fichiers écrits par Bobine dans son dossier ignorés par git.
+
 ## Plugin Bobine 0.4.1 — 05/12/2026
-- Recherche GEVI corrigée d'après la vraie page envoyée par Julien : la page « search » ne contient pas les résultats, son tableau est rempli par un appel séparé (`shtt`, DataTables côté serveur). Bobine appelle directement `shtt` (« movie titles », « starting with »), lit la réponse JSON (lien du film en colonne 1, studio en colonne 3) ; plusieurs films du même titre : celui du studio du film entier s'il est seul, sinon aucun. Forme de la réponse vérifiée sur « Film Essai » (film 12345).
+- Recherche GEVI corrigée d'après la vraie page envoyée par Julien : la page « search » ne contient pas les résultats, son tableau est rempli par un appel séparé (`shtt`, DataTables côté serveur). Bobine appelle directement `shtt` (« movie titles », « starting with »), lit la réponse JSON (lien du film en colonne 1, studio en colonne 3) ; plusieurs films du même titre : celui du studio du film entier s'il est seul, sinon aucun. Forme de la réponse vérifiée sur un vrai film.
 
 ## Plugin Bobine 0.4.0 — 05/12/2026
 - Demande de Julien : pour les films entiers du dossier `movies/`, retrouver par GEVI les scènes au **titre sans rapport** avec le film (« Untel Impales Untel » dans « Titre du film »). Choix :
@@ -18,8 +23,8 @@
 - Toujours mesure seulement : films de 2 scènes ou plus, scènes avec leur numéro, scènes que les autres indices n'ont pas trouvées.
 
 ## Plugin Bobine 0.3.0 — 05/12/2026
-- Essai réel de 0.2.0 (« Film Essai ») : création et annulation fonctionnent, mais il manquait les scènes « Scene N » d'autres studios. Choix de Julien :
-  - **« Scene N » / « Sc. N » peut créer**, comme « Part N » ; le numéro de volume est gardé (« Numéro 5 » ≠ « Numéro 23 », « Titre 2 » ≠ « Titre ») ; une scène trouvée par IAFD dont le titre porte « Scene N » prend ce numéro ;
+- Essai réel de 0.2.0 sur un film éclaté entre trois studios : création et annulation fonctionnent, mais il manquait les scènes « Scene N » d'autres studios. Choix de Julien :
+  - **« Scene N » / « Sc. N » peut créer**, comme « Part N » ; le numéro de volume est gardé (« Titre 5 » ≠ « Titre 23 », « Titre 2 » ≠ « Titre ») ; une scène trouvée par IAFD dont le titre porte « Scene N » prend ce numéro ;
   - **deux versions d'une même scène chez deux studios entrent toutes les deux** au même numéro ; seuls les doublons d'un même studio restent écartés ;
   - **GEVI** : le lien vers le film est lu sur la page de l'épisode (820 de 837 adresses sont des épisodes, et le scraper de groupe de Stash échoue sur elles) ; mesure seulement (films de 2 scènes ou plus, scènes que les autres indices n'ont pas trouvées, exemples). 1 page par seconde, cache 30 jours.
 - Mesure du 05/12 (0.2.0, second calcul : 3 min 42 s grâce au cache) : 564 films, 4 avec studios réunis ; « Scene N » 31 films en plus (22 avec film entier).

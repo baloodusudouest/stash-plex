@@ -4,3 +4,8 @@ __pycache__/
 .venv/
 .env
 *.log
+# Fichiers écrits par le plugin Bobine dans son dossier (données de la vraie bibliothèque)
+plugin/Bobine/*.json
+plugin/Bobine/*.html
+plugin/Bobine/*.txt
+plugin/Bobine/*.tmp
