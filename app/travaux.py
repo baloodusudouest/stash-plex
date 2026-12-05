@@ -137,7 +137,7 @@ class Travaux:
         if not scene:
             return
         perf, tags = self.stash.favoris()
-        film = self._film(scene)
+        film = self._film(scene) if self.reglages.films else None   # regroupement des films : en pause par défaut
         self.plex.poser_collections(sid, collections(scene, self.reglages, perf, tags, film))
         section_scene = self.plex.element(sid, reconstruire=False)[1]
         for p in scene.get("performers") or []:   # collections des performers favoris : leur photo en pochette

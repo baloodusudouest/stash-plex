@@ -1,5 +1,8 @@
 # Changements
 
+## 0.9.0 — 05/12/2026
+- Regroupement des films (parties « Part N », IAFD, film entier, pochettes TMDB et ThePornDB, ordre) mis en pause : coupé par défaut, réactivé par `STASH_PLEX_FILMS=1`. Restent : collections Site, Studio (réseau), performers favoris avec leur photo, affiches, photos des acteurs.
+
 ## 0.8.0 — 05/12/2026
 - Film d'une scène par IAFD : quand une scène sans « Part N » a une adresse IAFD de fiche de titre, stash-plex demande au scraper IAFD de Stash (lecture seule) le titre de cette fiche ; s'il diffère du titre de la scène, c'est son film (`Film: …`). Réponses gardées 7 jours. Mesuré sur une vraie installation : 420 scènes avec une adresse IAFD, 0,2 à 1 s par fiche.
 - Le film entier du dossier `movies` (titre identique) est ajouté à la collection dès qu'une de ses scènes y entre.
