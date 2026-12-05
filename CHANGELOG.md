@@ -1,5 +1,19 @@
 # Changements
 
+## Plugin Bobine 0.2.0 — 05/12/2026 (étape 2 : création d'un film d'essai)
+- D'après la mesure du 05/12 sur le vrai Stash (568 films en 17 min 37 s) et les choix de Julien :
+  - un film entier partagé par deux studios réunit leurs scènes dans **une seule proposition** (studio du film entier, sinon celui qui a le plus de scènes) ;
+  - « Episode N » est **sûr** quand le film entier du même titre existe ;
+  - doublon possible aussi pour deux scènes de **même titre sans numéro** (durées à moins de 5 %) ;
+  - « & » vaut « and » pour comparer les titres ;
+  - **« Scene N » / « Sc. N »** mesuré seulement (films en plus, exemples) ;
+  - **GEVI** mesuré par l'adresse (sortes d'adresse, adresses partagées par plusieurs scènes) et par le scraper de groupe sur 30 adresses ;
+  - StashDB (aucun champ de film) et ThePornDB (lecture du schéma refusée, 403) retirés.
+- Réglages **Autoriser les écritures** (décoché par défaut) et **Film à créer (essai)**.
+- Tâche **créer le film de l'essai** : sauvegarde `backupDatabase` avant la première écriture de chaque calcul, revérification anti-doublon juste avant `groupCreate` (bascule en « compléter »), nom, studio, date, couverture du film entier (base64), puis scraper IAFD sur les champs vides (jamais son nom ni son studio) ; ajout des scènes avec leur position en gardant les groupes déjà posés ; doublons non ajoutés ; journal `creations.json`.
+- Tâche **annuler la dernière création** : supprime un groupe créé par Bobine resté intact, ou retire seulement les scènes que Bobine a ajoutées ; sinon refus motivé.
+- Toute mutation passe par `Connexion.ecrire`, qui refuse sans le réglage.
+
 ## Plugin Bobine 0.1.0 — 05/12/2026 (étape 1 : calcul à blanc)
 - Nouveau plugin Stash `plugin/Bobine/`, publié par la même source que PlexSync 2 (`index.yml` contient désormais PlexSync et Bobine).
 - Tâche « Bobine : calculer (à blanc) » : lit toutes les scènes et les groupes, propose les films (« Part N » + même studio, fiche IAFD par le scraper IAFD de Stash, film entier du dossier `movies/` en position 0), repère les groupes existants à compléter, les doublons possibles (même numéro, durées à moins de 5 %) et les séries possibles (« Episode »).

@@ -1,10 +1,11 @@
-"""Bobine 0.1.0 (calcul à blanc) : règles de titre, propositions, mesure, aucune mutation. Sans réseau.
+"""Bobine 0.2.0 : règles de titre, propositions, mesures, écritures et garde-fous. Sans réseau.
 
 Titres, studios et identifiants inventés (dépôt public)."""
 
 import importlib.util
 import json
 import pathlib
+import re
 
 import pytest
 
@@ -19,13 +20,16 @@ STUDIO_A = {"id": "1", "name": "Studio Alpha"}
 STUDIO_B = {"id": "2", "name": "Studio Beta"}
 
 
-def scene(id_, titre, studio=STUDIO_A, chemin=None, duree=1200, urls=(), groupes=(), date="2020-01-01", stash_ids=()):
+def scene(id_, titre, studio=STUDIO_A, chemin=None, duree=1200, urls=(), groupes=(), date="2020-01-01"):
     return {
         "id": str(id_), "title": titre, "date": date, "studio": studio, "urls": list(urls),
         "files": [{"path": chemin or f"/data/scenes/{id_}.mp4", "duration": duree}],
         "groups": [{"group": g, "scene_index": None} for g in groupes],
-        "stash_ids": list(stash_ids),
     }
+
+
+def entier(id_, titre, studio=STUDIO_B):
+    return scene(id_, titre, studio, chemin=f"/data/movies/{titre}.mp4", duree=6000)
 
 
 # --- règles de titre ----------------------------------------------------------------------------------------
@@ -51,8 +55,23 @@ def test_serie():
     assert not bobine.est_serie("Voyage Part 3")
 
 
-def test_normaliser_annee_accents():
+def test_normaliser():
     assert bobine.normaliser("Le Grand Départ (2015)") == bobine.normaliser("le grand depart")
+    assert bobine.normaliser("Ana & Beto") == bobine.normaliser("Ana and Beto")
+
+
+@pytest.mark.parametrize("titre,attendu", [
+    ("Azur Scene 2", ("Azur", 2)), ("Voyage 1, Scene 5", ("Voyage", 5)),
+    ("Ana & Beto, Sc. 6-1: Untel", ("Ana & Beto", 6)), ("Scene 3", None), ("Voyage", None)])
+def test_base_scene(titre, attendu):
+    assert bobine.base_scene(titre) == attendu
+
+
+def test_duree_en_secondes():
+    assert bobine.duree_en_secondes("108:00") == 6480
+    assert bobine.duree_en_secondes("1:48:00") == 6480
+    assert bobine.duree_en_secondes("25") == 1500
+    assert bobine.duree_en_secondes("") is None
 
 
 # --- propositions -------------------------------------------------------------------------------------------
@@ -64,17 +83,41 @@ def test_deux_parties_meme_studio():
     assert [(s["id"], s["position"]) for s in p[0]["scenes"]] == [("1", 1), ("2", 2)]
 
 
-def test_deux_studios_aucune_proposition():
+def test_deux_studios_sans_film_entier():
     assert bobine.calculer([scene(1, "Voyage Part 1"), scene(2, "Voyage Part 2", STUDIO_B)], [], {}) == []
 
 
 def test_une_partie_et_le_film_entier():
-    sc = [scene(1, "Voyage Part 2"), scene(9, "Voyage (2015)", STUDIO_B, chemin="/data/movies/Voyage (2015).mp4")]
-    p = bobine.calculer(sc, [], {})
+    p = bobine.calculer([scene(1, "Voyage Part 2"), entier(9, "Voyage (2015)")], [], {})
     assert len(p) == 1
     assert p[0]["scenes"][0]["id"] == "9" and p[0]["scenes"][0]["position"] == 0
-    assert "film_entier" in p[0]["indices"]
+    assert "film_entier" in p[0]["indices"] and p[0]["film_entier"]["id"] == "9"
     assert p[0]["titre"] == "Voyage (2015)"
+
+
+def test_film_entier_partage_reunit_les_studios():
+    sc = [scene(1, "Voyage Part 1", STUDIO_A), scene(2, "Voyage Part 3", STUDIO_A),
+          scene(3, "Voyage, Episode 2", STUDIO_B), entier(9, "Voyage", STUDIO_B)]
+    p = bobine.calculer(sc, [], {})
+    assert len(p) == 1
+    assert p[0]["studio"]["id"] == "2" and p[0]["cle"] == "2|voyage"
+    assert "studios_reunis" in p[0]["indices"]
+    assert [s["id"] for s in p[0]["scenes"]] == ["9", "1", "3", "2"]
+
+
+def test_film_entier_partage_sans_studio_du_film():
+    sc = [scene(1, "Voyage Part 1", STUDIO_A), scene(2, "Voyage Part 2", STUDIO_A),
+          scene(3, "Voyage Part 3", STUDIO_B), entier(9, "Voyage", None)]
+    p = bobine.calculer(sc, [], {})
+    assert len(p) == 1 and p[0]["studio"]["id"] == "1" and len(p[0]["scenes"]) == 4
+
+
+def test_episode_sur_si_film_entier():
+    sans = bobine.calculer([scene(1, "Voyage Episode 1"), scene(2, "Voyage Episode 2")], [], {})
+    assert not sans[0]["sure"]
+    avec = bobine.calculer([scene(1, "Voyage Episode 1"), scene(2, "Voyage Episode 2"),
+                            entier(9, "Voyage", STUDIO_A)], [], {})
+    assert avec[0]["sure"]
 
 
 def test_une_partie_seule_pas_de_proposition():
@@ -82,23 +125,21 @@ def test_une_partie_seule_pas_de_proposition():
 
 
 def test_indice_iafd():
-    sc = [scene(1, "Scène à la plage", urls=["https://www.iafd.com/title.rme/id=x"]),
-          scene(2, "Voyage Part 1")]
+    sc = [scene(1, "Scène à la plage", urls=["https://www.iafd.com/title.rme/id=x"]), scene(2, "Voyage Part 1")]
     p = bobine.calculer(sc, [], {"1": "Voyage"})
     assert len(p) == 1 and set(p[0]["indices"]) == {"part", "iafd"}
     assert [s["id"] for s in p[0]["scenes"]] == ["2", "1"]
     assert p[0]["scenes"][1]["position"] == 2
+    assert p[0]["adresse_iafd"] == "https://www.iafd.com/title.rme/id=x"
 
 
 def test_iafd_titre_identique_ignore():
-    sc = [scene(1, "Voyage"), scene(2, "Voyage Part 1")]
-    assert bobine.calculer(sc, [], {"1": "Voyage"}) == []
+    assert bobine.calculer([scene(1, "Voyage"), scene(2, "Voyage Part 1")], [], {"1": "Voyage"}) == []
 
 
 def test_groupe_existant_completer():
     g = {"id": "50", "name": "Voyage", "studio": {"id": "1"}}
-    sc = [scene(1, "Voyage Part 1", groupes=[g]), scene(2, "Voyage Part 2")]
-    p = bobine.calculer(sc, [g], {})
+    p = bobine.calculer([scene(1, "Voyage Part 1", groupes=[g]), scene(2, "Voyage Part 2")], [g], {})
     assert len(p) == 1 and p[0]["mode"] == "completer" and p[0]["groupe_existant"]["id"] == "50"
     assert [s["id"] for s in p[0]["scenes"]] == ["2"]
 
@@ -115,148 +156,315 @@ def test_groupe_deja_complet():
     assert bobine.calculer(sc, [g], {}) == []
 
 
-def test_doublon_possible():
+def test_doublon_meme_numero():
     sc = [scene(1, "Voyage Part 1", duree=1200), scene(2, "Voyage Part 1", duree=1210), scene(3, "Voyage Part 2")]
     p = bobine.calculer(sc, [], {})
-    doublons = [s["id"] for s in p[0]["scenes"] if s["doublon"]]
-    assert doublons == ["2"] and not p[0]["sure"]
+    assert [s["id"] for s in p[0]["scenes"] if s["doublon"]] == ["2"] and not p[0]["sure"]
 
 
-def test_serie_pas_sure():
-    p = bobine.calculer([scene(1, "Voyage Episode 1"), scene(2, "Voyage Episode 2")], [], {})
-    assert len(p) == 1 and not p[0]["sure"]
+def test_doublon_meme_titre_sans_numero():
+    sc = [scene(1, "A Ride", urls=["https://www.iafd.com/title.rme/id=1"], duree=1500),
+          scene(2, "A Ride", urls=["https://www.iafd.com/title.rme/id=1"], duree=1490),
+          scene(3, "Gravy Part 1")]
+    p = bobine.calculer(sc, [], {"1": "Gravy", "2": "Gravy"})
+    assert [s["id"] for s in p[0]["scenes"] if s["doublon"]] == ["2"]
 
 
 def test_scene_sans_studio_ignoree():
     assert bobine.calculer([scene(1, "Voyage Part 1", None), scene(2, "Voyage Part 2", None)], [], {}) == []
 
 
-# --- tâche complète avec un faux Stash ----------------------------------------------------------------------
+def test_mesure_scene_n():
+    sc = [scene(1, "Azur Scene 2"), scene(2, "Azur Scene 4"), scene(3, "Voyage 1, Scene 5"),
+          entier(9, "Voyage", STUDIO_A), scene(4, "Voyage Part 1"), scene(5, "Voyage Part 2")]
+    props = bobine.calculer(sc, [], {})
+    m = bobine.mesurer_scene_n(sc, props)
+    assert m["films"] == 2 and m["avec_film_entier"] == 1
+    assert {f["titre"] for f in m["exemples"]} == {"Azur", "Voyage"}
+
+
+# --- faux Stash ---------------------------------------------------------------------------------------------
 
 class FauxStash(bobine.Connexion):
-    """Faux Stash : répond d'après la forme des vraies réponses GraphQL de Stash 0.32."""
+    """Faux Stash : répond d'après la forme des vraies réponses GraphQL de Stash 0.32 ; garde les écritures."""
 
-    def __init__(self, scenes, groupes=(), boites=(), iafd=None, gevi_en_panne=False):
-        self.scenes, self.groupes, self.boites = scenes, list(groupes), list(boites)
-        self.iafd = iafd or {}
+    def __init__(self, scenes, groupes=(), iafd=None, gevi=None, gevi_en_panne=False, reglages=None):
+        self.base = "http://faux"
+        self.scenes = {s["id"]: s for s in scenes}
+        self.groupes = {g["id"]: dict(g) for g in groupes}
+        self.iafd, self.gevi = iafd or {}, gevi or {}
         self.gevi_en_panne = gevi_en_panne
-        self.textes = []
+        self.reglages = reglages or {}
+        self.textes, self.ecritures = [], []
+        self.ecritures_autorisees = False
+        self.prochain = 100
 
     def requete(self, texte, variables=None):
         self.textes.append(texte)
         assert not texte.lstrip().lower().startswith("mutation")
         v = variables or {}
-        if "version" in texte and "findScenes" not in texte:
+        if "version {" in texte:
             return {"version": {"version": "v0.32.0"}}
+        if "plugins(" in texte:
+            return {"configuration": {"plugins": {"Bobine": self.reglages}}}
         if "findScenes" in texte:
+            tout = list(self.scenes.values())
             debut = (v["p"] - 1) * v["n"]
-            return {"findScenes": {"count": len(self.scenes), "scenes": self.scenes[debut:debut + v["n"]]}}
+            return {"findScenes": {"count": len(tout), "scenes": tout[debut:debut + v["n"]]}}
+        if "findScene(" in texte:
+            s = self.scenes[v["id"]]
+            return {"findScene": {"id": s["id"], "groups": [
+                {"group": {"id": g["group"]["id"]}, "scene_index": g.get("scene_index")} for g in s["groups"]]}}
+        if "findGroups" in texte and "group_filter" in texte:
+            return {"findGroups": {"groups": [g for g in self.groupes.values()
+                                              if g["name"].lower() == v["n"].lower()]}}
         if "findGroups" in texte:
-            return {"findGroups": {"groups": self.groupes}}
+            return {"findGroups": {"groups": list(self.groupes.values())}}
+        if "findGroup(" in texte:
+            g = self.groupes.get(v["id"])
+            if not g:
+                return {"findGroup": None}
+            ids = [s["id"] for s in self.scenes.values() if any(x["group"]["id"] == g["id"] for x in s["groups"])]
+            return {"findGroup": {**g, "scene_count": len(ids), "scenes": [{"id": i} for i in ids]}}
         if "scrapeGroupURL" in texte:
-            return {"scrapeGroupURL": {"name": self.iafd.get(v["u"], "")}}
-        if "scrapeSceneURL" in texte:
-            if self.gevi_en_panne:
-                raise bobine.Injoignable("délai dépassé")
-            return {"scrapeSceneURL": {"title": "x", "groups": []}}
-        if "stashBoxes" in texte:
-            return {"configuration": {"general": {"stashBoxes": self.boites}}}
+            if "gayeroticvideoindex" in v["u"]:
+                if self.gevi_en_panne:
+                    raise bobine.Injoignable("délai dépassé")
+                return {"scrapeGroupURL": {"name": self.gevi.get(v["u"], "")}}
+            nom = self.iafd.get(v["u"], "")
+            return {"scrapeGroupURL": {"name": nom, "synopsis": "Résumé inventé", "director": "Untel",
+                                       "duration": "108:00", "urls": [v["u"]], "back_image": None, "date": None}}
         raise AssertionError(texte)
+
+    def ecrire(self, texte, variables=None):
+        if not self.ecritures_autorisees:
+            raise bobine.Refus("écritures non autorisées")
+        self.ecritures.append((texte, variables))
+        i = (variables or {}).get("i") or {}
+        if "backupDatabase" in texte:
+            return {"backupDatabase": "/sauvegardes/stash.sqlite"}
+        if "groupCreate" in texte:
+            self.prochain += 1
+            gid = str(self.prochain)
+            self.groupes[gid] = {"id": gid, "name": i["name"], "studio": {"id": i.get("studio_id")}}
+            return {"groupCreate": {"id": gid, "name": i["name"]}}
+        if "sceneUpdate" in texte:
+            self.scenes[i["id"]]["groups"] = [{"group": {"id": g["group_id"], "name": self.groupes[g["group_id"]]["name"]},
+                                               "scene_index": g["scene_index"]} for g in i["groups"]]
+            return {"sceneUpdate": {"id": i["id"]}}
+        if "groupDestroy" in texte:
+            del self.groupes[i["id"]]
+            for s in self.scenes.values():
+                s["groups"] = [g for g in s["groups"] if g["group"]["id"] != i["id"]]
+            return {"groupDestroy": True}
+        raise AssertionError(texte)
+
+    def image(self, chemin):
+        return "data:image/jpeg;base64,AAAA"
 
 
 @pytest.fixture
 def isole(tmp_path, monkeypatch):
-    monkeypatch.setattr(bobine, "FICHIER_PROPOSITIONS", str(tmp_path / "propositions.json"))
+    for nom in ("FICHIER_PROPOSITIONS", "FICHIER_CACHE", "FICHIER_CREATIONS"):
+        monkeypatch.setattr(bobine, nom, str(tmp_path / (nom.split("_")[1].lower() + ".json")))
     monkeypatch.setattr(bobine, "PAUSE_EXTERNE", 0)
     monkeypatch.setattr(bobine.time, "sleep", lambda s: None)
     return tmp_path
 
+
+# --- calcul ---------------------------------------------------------------------------------------------------
 
 def test_tache_complete_resume(isole, capsys):
     sc = [scene(i, f"Film {i // 2} Part {i % 2 + 1}") for i in range(2, 70)]
     sc.append(scene(100, "Scène seule", urls=["https://www.iafd.com/title.rme/id=y"]))
     sc.append(scene(101, "Film 1 Part 3"))
     stash = FauxStash(sc, iafd={"https://www.iafd.com/title.rme/id=y": "Film 1"})
-    resume = bobine.tache_calculer(stash, bobine.Cache(str(isole / "cache.json")))
+    resume = bobine.tache_calculer(stash, bobine.Cache())
     assert resume["propositions"] == 34 and not resume["sous_le_seuil"]
     assert resume["par_indice"]["iafd"] == 1 and resume["par_indice"]["iafd_appels"] == 1
-    donnees = json.loads((isole / "propositions.json").read_text())
-    assert len(donnees["propositions"]) == 34
+    assert len(json.loads((isole / "propositions.json").read_text())["propositions"]) == 34
     err = capsys.readouterr().err
     assert "34 films proposés" in err and err.count("exemple —") == 30
+    assert stash.ecritures == []
 
 
 def test_cache_iafd_reutilise(isole):
     sc = [scene(100, "Seule", urls=["https://www.iafd.com/title.rme/id=y"])]
-    cache = bobine.Cache(str(isole / "cache.json"))
-    bobine.tache_calculer(FauxStash(sc, iafd={"https://www.iafd.com/title.rme/id=y": "Film"}), cache)
+    bobine.tache_calculer(FauxStash(sc, iafd={"https://www.iafd.com/title.rme/id=y": "Film"}), bobine.Cache())
     stash = FauxStash(sc)
-    bobine.tache_calculer(stash, bobine.Cache(str(isole / "cache.json")))
+    bobine.tache_calculer(stash, bobine.Cache())
     assert not any("scrapeGroupURL" in t for t in stash.textes)
 
 
 def test_sous_le_seuil(isole, capsys):
-    resume = bobine.tache_calculer(FauxStash([scene(1, "Voyage Part 1"), scene(2, "Voyage Part 2")]),
-                                   bobine.Cache(str(isole / "cache.json")))
-    assert resume["sous_le_seuil"]
-    assert "critère d'abandon" in capsys.readouterr().err
+    resume = bobine.tache_calculer(FauxStash([scene(1, "Voyage Part 1"), scene(2, "Voyage Part 2")]), bobine.Cache())
+    assert resume["sous_le_seuil"] and "critère d'abandon" in capsys.readouterr().err
 
 
-def test_source_en_panne_calcul_termine(isole):
+def test_mesure_gevi(isole):
+    u1 = "https://www.gayeroticvideoindex.com/video/11"
+    u2 = "https://www.gayeroticvideoindex.com/episode/22"
+    sc = [scene(1, "A", urls=[u1]), scene(2, "B", urls=[u1 + "/"]), scene(3, "C", urls=[u2])]
+    resume = bobine.tache_calculer(FauxStash(sc, gevi={u1: "Film GEVI"}), bobine.Cache())
+    g = resume["mesure_gevi"]
+    assert (g["scenes_liees"], g["adresses"], g["adresses_partagees"], g["scenes_sur_adresse_partagee"]) == (3, 2, 1, 2)
+    assert g["sortes_d_adresse"] == {"video": 2, "episode": 1}
+    assert g["scraper_groupe"]["avec_nom"] == 1 and g["scraper_groupe"]["exemples"][0]["film"] == "Film GEVI"
+
+
+def test_gevi_en_panne_calcul_termine(isole):
     sc = [scene(1, "Voyage Part 1"), scene(2, "Voyage Part 2"),
           scene(3, "Autre", urls=["https://www.gayeroticvideoindex.com/episode/1"])]
-    resume = bobine.tache_calculer(FauxStash(sc, gevi_en_panne=True), bobine.Cache(str(isole / "cache.json")))
-    assert resume["propositions"] == 1
-    assert any("GEVI" in s for s in resume["sources_injoignables"])
+    resume = bobine.tache_calculer(FauxStash(sc, gevi_en_panne=True), bobine.Cache())
+    assert resume["propositions"] == 1 and any("GEVI" in s for s in resume["sources_injoignables"])
 
 
-def test_sonde_stash_box_sans_champ_film(isole, monkeypatch):
-    def faux_graphql(url, entetes, texte, variables=None, delai=20):
-        assert entetes["ApiKey"] == "cle-inventee"
-        return {"__type": {"fields": [{"name": "title", "type": {"name": "String"}}]}}
-    monkeypatch.setattr(bobine, "graphql", faux_graphql)
-    boite = {"endpoint": "https://box.test/graphql", "api_key": "cle-inventee", "name": "Box"}
-    sc = [scene(1, "X", stash_ids=[{"endpoint": "https://box.test/graphql", "stash_id": "abc"}])]
-    r = bobine.sonder_stash_box(boite, sc, bobine.Cache(str(isole / "cache.json")))
-    assert r["etat"] == "aucun champ de film" and r["scenes_liees"] == 1
+# --- écritures ------------------------------------------------------------------------------------------------
+
+def preparer(isole, scenes, groupes=(), reglages=None, **k):
+    stash = FauxStash(scenes, groupes, reglages=reglages, **k)
+    bobine.tache_calculer(stash, bobine.Cache())
+    return stash
 
 
-def test_sonde_stash_box_avec_champ_film(isole, monkeypatch):
-    def faux_graphql(url, entetes, texte, variables=None, delai=20):
-        if "__type(name: \"Scene\")" in texte:
-            return {"__type": {"fields": [{"name": "movies", "type": {"kind": "LIST", "ofType": {"name": "Movie"}}}]}}
-        if "__type" in texte:
-            return {"__type": {"fields": [{"name": "title"}]}}
-        assert "movies { title }" in texte
-        return {"findScene": {"movies": [{"title": "Voyage"}] if variables["id"] == "a" else []}}
-    monkeypatch.setattr(bobine, "graphql", faux_graphql)
-    boite = {"endpoint": "https://box.test/graphql", "api_key": "k", "name": "Box"}
-    sc = [scene(i, "X", stash_ids=[{"endpoint": "https://box.test/graphql", "stash_id": s}])
-          for i, s in ((1, "a"), (2, "b"))]
-    r = bobine.sonder_stash_box(boite, sc, bobine.Cache(str(isole / "cache.json")))
-    assert (r["echantillon"], r["avec_film"], r["champs_film"]) == (2, 1, ["movies"])
+def test_creer_refuse_sans_ecritures(isole):
+    stash = preparer(isole, [scene(1, "Voyage Part 1"), scene(2, "Voyage Part 2")])
+    with pytest.raises(bobine.Refus, match="Autoriser les écritures"):
+        bobine.tache_creer(stash, {"essai": "Voyage"})
+    assert stash.ecritures == []
 
 
-def test_cle_jamais_dans_les_sorties(isole, monkeypatch, capsys):
-    monkeypatch.setattr(bobine, "graphql", lambda *a, **k: {"__type": {"fields": []}})
-    boite = {"endpoint": "https://box.test/graphql", "api_key": "cle-secrete-inventee", "name": "Box"}
-    bobine.tache_calculer(FauxStash([scene(1, "Voyage Part 1"), scene(2, "Voyage Part 2")], boites=[boite]),
-                          bobine.Cache(str(isole / "cache.json")))
-    assert "cle-secrete-inventee" not in capsys.readouterr().err
-    assert "cle-secrete-inventee" not in (isole / "propositions.json").read_text()
-    assert "cle-secrete-inventee" not in (isole / "cache.json").read_text()
+def test_creer_refuse_sans_calcul(isole):
+    with pytest.raises(bobine.Refus, match="aucun calcul"):
+        bobine.tache_creer(FauxStash([]), {"ecritures": True, "essai": "Voyage"})
 
 
-def test_operation_inconnue():
-    assert "error" in bobine.principal({"args": {"mode": "creer"}})
+def test_creer_titre_inconnu_ou_ambigu(isole):
+    sc = [scene(1, "Voyage Part 1"), scene(2, "Voyage Part 2"),
+          scene(3, "Voyage Part 1", STUDIO_B), scene(4, "Voyage Part 2", STUDIO_B)]
+    stash = preparer(isole, sc)
+    with pytest.raises(bobine.Refus, match="aucun film"):
+        bobine.tache_creer(stash, {"ecritures": True, "essai": "Inconnu"})
+    with pytest.raises(bobine.Refus, match="2 propositions"):
+        bobine.tache_creer(stash, {"ecritures": True, "essai": "Voyage"})
+    r = bobine.tache_creer(stash, {"ecritures": True, "essai": "2|voyage"})
+    assert r["cree"] and stash.groupes[r["groupe_id"]]["studio"]["id"] == "2"
 
 
-def test_aucune_mutation_dans_le_plugin():
-    import re
-    # Aucune chaîne de requête qui commence par « mutation » (le garde-fou lui-même compare au mot seul).
-    assert not re.search(r"[\"']\s*mutation\s*[\w{(]", CHEMIN.read_text(), re.I)
+def test_creer_groupe_complet(isole):
+    autre = {"id": "7", "name": "Collection"}
+    sc = [scene(1, "Voyage Part 1", groupes=[autre]), scene(2, "Voyage Part 2"), entier(9, "Voyage (2015)")]
+    stash = preparer(isole, sc, [{"id": "7", "name": "Collection", "studio": None}])
+    r = bobine.tache_creer(stash, {"ecritures": True, "essai": "Voyage"})
+    assert r["cree"] and sorted(r["scenes_ajoutees"]) == ["1", "2", "9"]
+    assert "backupDatabase" in stash.ecritures[0][0]                          # sauvegarde d'abord
+    creation = next(v["i"] for t, v in stash.ecritures if "groupCreate" in t)
+    assert creation["name"] == "Voyage (2015)" and creation["studio_id"] == "1"
+    assert creation["front_image"].startswith("data:image/")
+    gid = r["groupe_id"]
+    # Groupes déjà posés gardés, positions : film entier 0, parties 1 et 2.
+    s1 = stash.scenes["1"]["groups"]
+    assert {g["group"]["id"] for g in s1} == {"7", gid}
+    assert {(sid, g["scene_index"]) for sid in ("1", "2", "9") for g in stash.scenes[sid]["groups"]
+            if g["group"]["id"] == gid} == {("1", 1), ("2", 2), ("9", 0)}
+    assert json.loads((isole / "creations.json").read_text())[0]["groupe_id"] == gid
 
 
-def test_garde_fou_mutation():
+def test_sauvegarde_une_seule_fois_par_calcul(isole):
+    sc = [scene(1, "Voyage Part 1"), scene(2, "Voyage Part 2"), scene(3, "Autre Part 1"), scene(4, "Autre Part 2")]
+    stash = preparer(isole, sc)
+    bobine.tache_creer(stash, {"ecritures": True, "essai": "Voyage"})
+    bobine.tache_creer(stash, {"ecritures": True, "essai": "Autre"})
+    assert sum("backupDatabase" in t for t, _ in stash.ecritures) == 1
+
+
+def test_anti_doublon_bascule_en_completer(isole):
+    sc = [scene(1, "Voyage Part 1"), scene(2, "Voyage Part 2")]
+    stash = preparer(isole, sc)
+    # Un groupe du même nom apparaît entre le calcul et la création (créé à la main, ou deux clics).
+    stash.groupes["55"] = {"id": "55", "name": "Voyage", "studio": {"id": "1"}}
+    r = bobine.tache_creer(stash, {"ecritures": True, "essai": "Voyage"})
+    assert not r["cree"] and r["groupe_id"] == "55"
+    assert not any("groupCreate" in t for t, _ in stash.ecritures)
+    # Deuxième fois : rien à ajouter.
+    r2 = bobine.tache_creer(stash, {"ecritures": True, "essai": "Voyage"})
+    assert r2["scenes_ajoutees"] == []
+
+
+def test_doublon_pas_ajoute(isole):
+    sc = [scene(1, "Voyage Part 1", duree=1200), scene(2, "Voyage Part 1", duree=1205), scene(3, "Voyage Part 2")]
+    stash = preparer(isole, sc)
+    r = bobine.tache_creer(stash, {"ecritures": True, "essai": "Voyage"})
+    assert sorted(r["scenes_ajoutees"]) == ["1", "3"]
+
+
+def test_scraper_iafd_remplit_sans_nom_ni_studio(isole):
+    u = "https://www.iafd.com/title.rme/id=z"
+    sc = [scene(1, "Plage", urls=[u]), scene(2, "Voyage Part 1")]
+    stash = preparer(isole, sc, iafd={u: "Voyage"})
+    bobine.tache_creer(stash, {"ecritures": True, "essai": "Voyage"})
+    c = next(v["i"] for t, v in stash.ecritures if "groupCreate" in t)
+    assert c["name"] == "Voyage" and c["studio_id"] == "1"
+    assert c["synopsis"] == "Résumé inventé" and c["director"] == "Untel" and c["duration"] == 6480
+
+
+def test_annuler_creation_intacte(isole):
+    autre = {"id": "7", "name": "Collection"}
+    sc = [scene(1, "Voyage Part 1", groupes=[autre]), scene(2, "Voyage Part 2")]
+    stash = preparer(isole, sc, [{"id": "7", "name": "Collection", "studio": None}])
+    r = bobine.tache_creer(stash, {"ecritures": True, "essai": "Voyage"})
+    bobine.tache_annuler(stash, {"ecritures": True})
+    assert r["groupe_id"] not in stash.groupes
+    assert [g["group"]["id"] for g in stash.scenes["1"]["groups"]] == ["7"]
+    with pytest.raises(bobine.Refus, match="rien à annuler"):
+        bobine.tache_annuler(stash, {"ecritures": True})
+
+
+def test_annuler_refuse_si_modifie(isole):
+    sc = [scene(1, "Voyage Part 1"), scene(2, "Voyage Part 2"), scene(3, "Autre")]
+    stash = preparer(isole, sc)
+    r = bobine.tache_creer(stash, {"ecritures": True, "essai": "Voyage"})
+    stash.scenes["3"]["groups"].append({"group": {"id": r["groupe_id"], "name": "Voyage"}, "scene_index": 3})
+    with pytest.raises(bobine.Refus, match="a changé"):
+        bobine.tache_annuler(stash, {"ecritures": True})
+    assert r["groupe_id"] in stash.groupes
+
+
+def test_annuler_completer_retire_seulement_les_ajouts(isole):
+    g = {"id": "50", "name": "Voyage", "studio": {"id": "1"}}
+    sc = [scene(1, "Voyage Part 1", groupes=[g]), scene(2, "Voyage Part 2")]
+    stash = preparer(isole, sc, [g])
+    bobine.tache_creer(stash, {"ecritures": True, "essai": "Voyage"})
+    bobine.tache_annuler(stash, {"ecritures": True})
+    assert "50" in stash.groupes
+    assert [x["group"]["id"] for x in stash.scenes["1"]["groups"]] == ["50"]
+    assert stash.scenes["2"]["groups"] == []
+
+
+def test_annuler_refuse_sans_ecritures(isole):
+    stash = preparer(isole, [scene(1, "Voyage Part 1"), scene(2, "Voyage Part 2")])
+    bobine.tache_creer(stash, {"ecritures": True, "essai": "Voyage"})
+    with pytest.raises(bobine.Refus):
+        bobine.tache_annuler(stash, {})
+
+
+# --- garde-fous -----------------------------------------------------------------------------------------------
+
+def test_connexion_ecrire_refuse_par_defaut():
+    c = bobine.Connexion({})
+    with pytest.raises(bobine.Refus):
+        c.ecrire("mutation { backupDatabase(input: {download: false}) }")
     with pytest.raises(ValueError):
-        bobine.Connexion({}).requete("mutation { groupCreate(input: {name: \"x\"}) { id } }")
+        c.requete("mutation { groupCreate(input: {name: \"x\"}) { id } }")
+
+
+def test_principal_operation_inconnue_et_refus(isole):
+    assert "error" in bobine.principal({"args": {"mode": "inconnue"}})
+
+
+def test_mutations_seulement_dans_les_constantes_mut():
+    """Toute chaîne de mutation du plugin est une constante MUT_… (et passe donc par Connexion.ecrire)."""
+    texte = CHEMIN.read_text()
+    for m in re.finditer(r"^(\w+)\s*=\s*[\"']\s*mutation", texte, re.M | re.I):
+        assert m.group(1).startswith("MUT_")
+    assert len(re.findall(r"[\"']\s*mutation\s*[\w{(]", texte, re.I)) == 4

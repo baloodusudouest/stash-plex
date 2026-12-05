@@ -1,14 +1,24 @@
 """Bobine : propose de ranger en Groupes de Stash les scènes d'un même film.
 
-Version 0.1.0, étape 1 : CALCUL À BLANC. Le script lit Stash et quelques sources externes, écrit
-`propositions.json` dans son dossier et un résumé dans le journal de Stash. Il n'envoie AUCUNE mutation
-à Stash (garde-fou dans `Connexion.requete` et test).
+Version 0.2.0 (étape 2) :
+  - tâche « calculer (à blanc) » : lit Stash, écrit `propositions.json` et un résumé dans le journal, sans rien
+    écrire dans Stash ;
+  - tâche « créer le film de l'essai » : crée UN groupe (ou complète un groupe existant) pour le film dont le titre
+    est dans le réglage « Film à créer (essai) », seulement si « Autoriser les écritures » est coché ;
+  - tâche « annuler la dernière création » : défait la dernière création de Bobine si personne n'y a touché.
 
 Indices :
-  - « Part N » + même studio (règle reprise de stash-plex, app/fiche.py) ........ peut créer (étape 2)
-  - fiche IAFD : titre du film lu par le scraper IAFD de Stash (scrapeGroupURL) ... peut créer (étape 2)
-  - film entier du dossier « movies/ », même titre, position 0 ................... complète une proposition
-  - stash-box (StashDB, ThePornDB) et GEVI ...................................... mesure seulement
+  - « Part N » / « Episode N » + même studio ............................ peut créer
+  - fiche IAFD (titre du film par le scraper IAFD de Stash) ............. peut créer
+  - film entier du dossier « movies/ », même titre, position 0 ........... complète une proposition (et réunit
+    les studios quand il est partagé)
+  - « Scene N » / « Sc. N » .............................................. mesure seulement
+  - GEVI (adresse de film partagée, scraper de groupe) .................... mesure seulement
+
+Garde-fous des écritures : réglage « Autoriser les écritures » faux par défaut ; sauvegarde de la base de Stash
+(backupDatabase) avant la première écriture de chaque calcul ; revérification anti-doublon juste avant la création ;
+ajout seulement (les groupes déjà posés sur une scène sont gardés) ; journal `creations.json` ; annulation limitée
+à ce que Bobine a créé et que personne n'a modifié.
 
 Bibliothèque standard seule (le script tourne dans le conteneur de Stash, comme PlexSync 2).
 Stash lance le script avec, sur l'entrée standard, un JSON : {"server_connection": {...}, "args": {...}}.
@@ -16,6 +26,7 @@ Stash lance le script avec, sur l'entrée standard, un JSON : {"server_connectio
 
 from __future__ import annotations
 
+import base64
 import json
 import os
 import re
@@ -26,15 +37,16 @@ import urllib.error
 import urllib.request
 from datetime import datetime, timezone
 
-VERSION = "0.1.0"
+VERSION = "0.2.0"
 ID_PLUGIN = "Bobine"
 DOSSIER = os.path.dirname(os.path.abspath(__file__))
 FICHIER_PROPOSITIONS = os.path.join(DOSSIER, "propositions.json")
 FICHIER_CACHE = os.path.join(DOSSIER, "cache.json")
+FICHIER_CREATIONS = os.path.join(DOSSIER, "creations.json")
 
 SEUIL_ABANDON = 30            # moins de 30 films : pas de page (choix de Julien, porte 2)
 NB_EXEMPLES = 30
-ECHANTILLON_SONDES = 30       # scènes interrogées par source « mesure seulement »
+ECHANTILLON_GEVI = 30         # adresses GEVI passées au scraper de groupe pour la mesure
 CACHE_JOURS = 30
 CACHE_ABSENCE_JOURS = 7
 PAUSE_EXTERNE = 1.0           # 1 requête par seconde au plus vers une source externe
@@ -54,12 +66,14 @@ def progression(fraction: float) -> None:
 
 
 # ---------------------------------------------------------------------------------------------------------
-# Règles de titre (copie de stash-plex app/fiche.py ; test commun dans tests/test_bobine.py)
+# Règles de titre (« Part N » : copie de stash-plex app/fiche.py ; test commun dans tests/test_bobine.py)
 
 MOTS_PARTIE = r"part|pt\.?|partie|chapter|chapitre|episode|ep\.?"
 MOTIF_PARTIE = re.compile(
     r"^(?P<base>.+?)[\s:,\-–—(]*\b(?P<mot>" + MOTS_PARTIE + r")\s*(?P<num>\d+|[IVX]+)\b\)?\s*$", re.I)
 MOTS_SERIE = {"episode", "ep", "ep."}
+# « Azur Scene 2 », « Voyage 1, Scene 5 », « Ana & Beto, Sc. 6-1: … » : mesure seulement (choix du 05/12/2026).
+MOTIF_SCENE = re.compile(r"^(?P<base>.+?)[\s:,\-–—(]*\b(?:scene|sc\.?)\s*(?P<num>\d+)(?:-\d+)?\b.*$", re.I)
 ROMAINS = {"I": 1, "V": 5, "X": 10}
 MOTIF_ANNEE = re.compile(r"\(\s*(?:19|20)\d{2}\s*\)")
 MOTIF_IAFD = re.compile(r"^https?://(?:www\.)?iafd\.com/title\.rme/", re.I)
@@ -95,9 +109,19 @@ def est_serie(titre: str | None) -> bool:
     return bool(m) and m.group("mot").lower() in MOTS_SERIE
 
 
+def base_scene(titre: str | None) -> tuple[str, int] | None:
+    """« Azur Scene 2 » → (« Azur », 2) ; base nettoyée d'un numéro de volume final (« Voyage 1 » → « Voyage »)."""
+    m = MOTIF_SCENE.match((titre or "").strip())
+    if not m:
+        return None
+    base = re.sub(r"\s+\d+$", "", m.group("base").strip(" -–—:,(")).strip()
+    return (base, int(m.group("num"))) if len(base) >= 3 else None
+
+
 def normaliser(titre: str | None) -> str:
-    """Pour comparer deux titres : sans année entre parenthèses, accents, ponctuation, casse ni espaces doubles."""
-    t = MOTIF_ANNEE.sub(" ", titre or "")
+    """Pour comparer deux titres : sans année entre parenthèses, accents, ponctuation, casse ni espaces doubles ;
+    « & » vaut « and »."""
+    t = MOTIF_ANNEE.sub(" ", titre or "").replace("&", " and ")
     t = "".join(c for c in unicodedata.normalize("NFKD", t) if not unicodedata.combining(c))
     return " ".join(re.sub(r"[^\w]+", " ", t.lower()).split())
 
@@ -114,6 +138,11 @@ def duree(scene: dict) -> float:
     return max((float(f.get("duration") or 0) for f in scene.get("files") or []), default=0.0)
 
 
+def proches(a: float, b: float) -> bool:
+    """Durées à moins de 5 % l'une de l'autre."""
+    return bool(a and b and abs(a - b) / max(a, b) < 0.05)
+
+
 # ---------------------------------------------------------------------------------------------------------
 # Connexions
 
@@ -122,24 +151,8 @@ class Injoignable(Exception):
     pass
 
 
-class Connexion:
-    """Client GraphQL de Stash, en LECTURE SEULE dans cette version."""
-
-    def __init__(self, server_connection: dict):
-        schema = server_connection.get("Scheme", "http")
-        hote = server_connection.get("Host") or "localhost"
-        if hote == "0.0.0.0":
-            hote = "localhost"
-        self.url = f"{schema}://{hote}:{server_connection.get('Port', 9999)}/graphql"
-        self.entetes = {"Content-Type": "application/json"}
-        cookie = server_connection.get("SessionCookie") or {}
-        if cookie.get("Name"):
-            self.entetes["Cookie"] = f"{cookie['Name']}={cookie.get('Value', '')}"
-
-    def requete(self, texte: str, variables: dict | None = None) -> dict:
-        if texte.lstrip().lower().startswith("mutation"):
-            raise ValueError("Bobine 0.1.0 (calcul à blanc) ne modifie jamais Stash")
-        return graphql(self.url, self.entetes, texte, variables, delai=60)
+class Refus(Exception):
+    """Écriture refusée par un garde-fou ; le message dit pourquoi."""
 
 
 def graphql(url: str, entetes: dict, texte: str, variables: dict | None = None, delai: int = 20) -> dict:
@@ -159,18 +172,81 @@ def graphql(url: str, entetes: dict, texte: str, variables: dict | None = None, 
     raise Injoignable(str(derniere)[:300])
 
 
+class Connexion:
+    """Client GraphQL de Stash. `requete` lit seulement ; `ecrire` est la seule porte vers une mutation."""
+
+    def __init__(self, server_connection: dict):
+        schema = server_connection.get("Scheme", "http")
+        hote = server_connection.get("Host") or "localhost"
+        if hote == "0.0.0.0":
+            hote = "localhost"
+        self.base = f"{schema}://{hote}:{server_connection.get('Port', 9999)}"
+        self.url = f"{self.base}/graphql"
+        self.entetes = {"Content-Type": "application/json"}
+        cookie = server_connection.get("SessionCookie") or {}
+        if cookie.get("Name"):
+            self.entetes["Cookie"] = f"{cookie['Name']}={cookie.get('Value', '')}"
+        self.ecritures_autorisees = False
+
+    def requete(self, texte: str, variables: dict | None = None) -> dict:
+        if texte.lstrip().lower().startswith("mutation"):
+            raise ValueError("lecture seulement : passer par Connexion.ecrire")
+        return graphql(self.url, self.entetes, texte, variables, delai=60)
+
+    def ecrire(self, texte: str, variables: dict | None = None) -> dict:
+        if not self.ecritures_autorisees:
+            raise Refus("« Autoriser les écritures » n'est pas coché dans les réglages de Bobine")
+        journal("i", f"Bobine : écriture — {texte.split('(')[0].split()[-1]} {json.dumps(_court(variables))}")
+        return graphql(self.url, self.entetes, texte, variables, delai=120)
+
+    def image(self, chemin: str) -> str | None:
+        """Image servie par Stash (capture d'une scène), en adresse de données base64."""
+        try:
+            req = urllib.request.Request(self.base + chemin, headers={k: v for k, v in self.entetes.items()
+                                                                       if k == "Cookie"})
+            with urllib.request.urlopen(req, timeout=30) as r:
+                corps, type_ = r.read(), r.headers.get_content_type() or "image/jpeg"
+        except (urllib.error.URLError, OSError):
+            return None
+        if not corps or not type_.startswith("image/"):
+            return None
+        return f"data:{type_};base64,{base64.b64encode(corps).decode()}"
+
+
+def _court(variables: dict | None) -> dict:
+    """Variables d'une écriture pour le journal, sans les images."""
+    def couper(v):
+        if isinstance(v, dict):
+            return {k: ("<image>" if "image" in k and v[k] else couper(x)) for k, x in v.items()}
+        return v
+    return couper(variables or {})
+
+
 # ---------------------------------------------------------------------------------------------------------
-# Cache des sources externes (dossier du plugin) : réponse gardée 30 jours, absence 7 jours
+# Fichiers du plugin (cache, propositions, journal des créations)
+
+
+def lire_json(chemin: str, defaut):
+    try:
+        with open(chemin, encoding="utf-8") as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return defaut
+
+
+def ecrire_json(chemin: str, valeur, indent: int | None = None) -> None:
+    temporaire = chemin + ".tmp"
+    with open(temporaire, "w", encoding="utf-8") as f:
+        json.dump(valeur, f, ensure_ascii=False, indent=indent)
+    os.replace(temporaire, chemin)
 
 
 class Cache:
-    def __init__(self, chemin: str = FICHIER_CACHE):
-        self.chemin = chemin
-        try:
-            with open(chemin, encoding="utf-8") as f:
-                self.valeurs = json.load(f)
-        except (OSError, ValueError):
-            self.valeurs = {}
+    """Réponses des sources externes : gardées 30 jours, absence 7 jours."""
+
+    def __init__(self, chemin: str | None = None):
+        self.chemin = chemin or FICHIER_CACHE
+        self.valeurs = lire_json(self.chemin, {})
 
     def lire(self, cle: str):
         v = self.valeurs.get(cle)
@@ -185,25 +261,32 @@ class Cache:
         self.valeurs[cle] = {"t": time.time(), "valeur": valeur}
 
     def enregistrer(self) -> None:
-        temporaire = self.chemin + ".tmp"
-        with open(temporaire, "w", encoding="utf-8") as f:
-            json.dump(self.valeurs, f, ensure_ascii=False)
-        os.replace(temporaire, self.chemin)
+        ecrire_json(self.chemin, self.valeurs)
 
 
 # ---------------------------------------------------------------------------------------------------------
-# Lecture de Stash
+# Requêtes Stash
 
 REQ_VERSION = "query { version { version } }"
-REQ_STASH_BOX = "query { configuration { general { stashBoxes { endpoint api_key name } } } }"
+REQ_REGLAGES = "query R($p: [ID!]) { configuration { plugins(include: $p) } }"
 REQ_SCENES = (
     "query Scenes($p: Int!, $n: Int!) { findScenes(filter: {page: $p, per_page: $n, sort: \"id\", direction: ASC})"
     " { count scenes { id title date studio { id name } urls files { path duration }"
-    " groups { group { id name } scene_index } stash_ids { endpoint stash_id } } } }"
+    " groups { group { id name } scene_index } } } }"
 )
 REQ_GROUPES = "query { findGroups(filter: {per_page: -1}) { groups { id name studio { id } } } }"
 REQ_GROUPE_URL = "query GroupeURL($u: String!) { scrapeGroupURL(url: $u) { name } }"
-REQ_SCENE_URL = "query SceneURL($u: String!) { scrapeSceneURL(url: $u) { title groups { name } } }"
+REQ_GROUPE_URL_COMPLET = ("query GroupeURL($u: String!) { scrapeGroupURL(url: $u) { name duration date director"
+                          " synopsis urls back_image } }")
+REQ_GROUPE = ("query G($id: ID!) { findGroup(id: $id) { id name studio { id } scene_count"
+              " scenes { id } } }")
+REQ_GROUPES_NOM = ("query N($n: String!) { findGroups(group_filter: {name: {value: $n, modifier: EQUALS}},"
+                   " filter: {per_page: -1}) { groups { id name studio { id } } } }")
+REQ_GROUPES_SCENE = "query S($id: ID!) { findScene(id: $id) { id groups { group { id } scene_index } } }"
+MUT_SAUVEGARDE = "mutation { backupDatabase(input: {download: false}) }"
+MUT_GROUPE = "mutation C($i: GroupCreateInput!) { groupCreate(input: $i) { id name } }"
+MUT_SCENE = "mutation U($i: SceneUpdateInput!) { sceneUpdate(input: $i) { id } }"
+MUT_DETRUIRE = "mutation D($i: GroupDestroyInput!) { groupDestroy(input: $i) }"
 
 
 def lire_scenes(stash: Connexion, part_progression: float = 0.4) -> list[dict]:
@@ -219,10 +302,17 @@ def lire_scenes(stash: Connexion, part_progression: float = 0.4) -> list[dict]:
         page += 1
 
 
-def titre_iafd(stash: Connexion, cache: Cache, url: str, etat: dict) -> str | None:
-    """Titre de la fiche IAFD (scraper IAFD de Stash, rien n'est enregistré). Vu le 05/12/2026 dans stash-plex :
-    quand ce titre diffère de celui de la scène, c'est le film auquel elle appartient."""
-    cle = f"iafd:{url}"
+def lire_reglages(stash: Connexion) -> dict:
+    try:
+        tout = stash.requete(REQ_REGLAGES, {"p": [ID_PLUGIN]}).get("configuration", {}).get("plugins") or {}
+    except Injoignable:
+        return {}
+    return tout.get(ID_PLUGIN) or {}
+
+
+def nom_groupe_par_url(stash: Connexion, cache: Cache, prefixe: str, url: str, etat: dict) -> str | None:
+    """Nom du film par le scraper de groupe de Stash sur une adresse (IAFD, GEVI) ; rien n'est enregistré."""
+    cle = f"{prefixe}:{url}"
     v = cache.lire(cle)
     if v is not None:
         return v["valeur"] or None
@@ -239,88 +329,13 @@ def titre_iafd(stash: Connexion, cache: Cache, url: str, etat: dict) -> str | No
     return nom or None
 
 
-# ---------------------------------------------------------------------------------------------------------
-# Sondes « mesure seulement » : elles comptent, elles ne proposent rien
-
-
-def type_interne(t: dict | None) -> str | None:
-    while t and t.get("ofType"):
-        t = t["ofType"]
-    return (t or {}).get("name")
-
-
-def sonder_stash_box(boite: dict, scenes: list[dict], cache: Cache) -> dict:
-    """La stash-box connaît-elle le film d'une scène ? Introspection du type Scene, puis échantillon."""
-    nom = boite.get("name") or boite.get("endpoint")
-    res = {"source": nom, "scenes_liees": 0, "echantillon": 0, "avec_film": 0, "champs_film": [], "etat": "ok"}
-    entetes = {"Content-Type": "application/json", "ApiKey": boite.get("api_key") or ""}
-    url = boite.get("endpoint") or ""
-    ids = [s for s in scenes for i in s.get("stash_ids") or [] if i.get("endpoint") == url]
-    res["scenes_liees"] = len(ids)
-    try:
-        champs = (graphql(url, entetes, "query { __type(name: \"Scene\") { fields { name type { name kind"
-                          " ofType { name kind ofType { name kind ofType { name } } } } } } }")
-                  .get("__type") or {}).get("fields") or []
-    except Injoignable as e:
-        res["etat"] = f"injoignable ({str(e)[:80]})"
-        return res
-    films = [c for c in champs if re.search(r"movie|group|film", c.get("name") or "", re.I)]
-    res["champs_film"] = [c["name"] for c in films]
-    if not films or not ids:
-        res["etat"] = "aucun champ de film" if not films else "aucune scène liée"
-        return res
-    champ = films[0]
-    try:
-        sous = (graphql(url, entetes, "query T($n: String!) { __type(name: $n) { fields { name } } }",
-                        {"n": type_interne(champ.get("type"))}).get("__type") or {}).get("fields") or []
-    except Injoignable:
-        sous = []
-    noms_sous = {c.get("name") for c in sous}
-    sous_champ = "title" if "title" in noms_sous else "name" if "name" in noms_sous else "id"
-    texte = f"query S($id: ID!) {{ findScene(id: $id) {{ {champ['name']} {{ {sous_champ} }} }} }}"
-    for s in ids[:ECHANTILLON_SONDES]:
-        sid = next(i["stash_id"] for i in s["stash_ids"] if i.get("endpoint") == url)
-        cle = f"box:{url}:{sid}"
-        v = cache.lire(cle)
-        if v is None:
-            time.sleep(PAUSE_EXTERNE)
-            try:
-                valeur = (graphql(url, entetes, texte, {"id": sid}).get("findScene") or {}).get(champ["name"])
-            except Injoignable:
-                res["etat"] = "réponses en erreur"
-                continue
-            cache.ecrire(cle, bool(valeur))
-            v = {"valeur": bool(valeur)}
-        res["echantillon"] += 1
-        res["avec_film"] += 1 if v["valeur"] else 0
-    return res
-
-
-def sonder_gevi(stash: Connexion, scenes: list[dict], cache: Cache) -> dict:
-    """Le scraper GEVI de Stash renvoie-t-il le film d'une scène ? (essai du 05/12/2026 : non, à re-mesurer)."""
-    avec = [s for s in scenes if adresse(s, MOTIF_GEVI)]
-    res = {"source": "GEVI", "scenes_liees": len(avec), "echantillon": 0, "avec_film": 0, "etat": "ok"}
-    for s in avec[:ECHANTILLON_SONDES]:
-        url = adresse(s, MOTIF_GEVI)
-        cle = f"gevi:{url}"
-        v = cache.lire(cle)
-        if v is None:
-            time.sleep(PAUSE_EXTERNE)
-            try:
-                r = stash.requete(REQ_SCENE_URL, {"u": url}).get("scrapeSceneURL") or {}
-            except Injoignable:
-                res["etat"] = "réponses en erreur"
-                continue
-            noms = [g.get("name") for g in r.get("groups") or [] if g.get("name")]
-            cache.ecrire(cle, noms[0] if noms else "")
-            v = {"valeur": noms[0] if noms else ""}
-        res["echantillon"] += 1
-        res["avec_film"] += 1 if v["valeur"] else 0
-    return res
+def titre_iafd(stash: Connexion, cache: Cache, url: str, etat: dict) -> str | None:
+    """Titre de la fiche IAFD : quand il diffère de celui de la scène, c'est le film auquel elle appartient."""
+    return nom_groupe_par_url(stash, cache, "iafd", url, etat)
 
 
 # ---------------------------------------------------------------------------------------------------------
-# Calcul des propositions
+# Calcul des propositions (pur : aucun appel réseau, c'est ce que testent les tests)
 
 
 def resume_scene(s: dict, indice: str, numero: int | None = None) -> dict:
@@ -329,13 +344,23 @@ def resume_scene(s: dict, indice: str, numero: int | None = None) -> dict:
         "duree": round(duree(s)), "indice": indice, "numero": numero,
         "serie": est_serie(s.get("title")), "doublon": False,
         "groupes": [g["group"]["name"] for g in s.get("groups") or [] if g.get("group")],
+        "studio": (s.get("studio") or {}).get("name") or "",
     }
 
 
-def calculer(scenes: list[dict], groupes: list[dict], titres_iafd: dict[str, str]) -> list[dict]:
-    """Propositions à partir des scènes, des groupes existants et des titres IAFD déjà lus (id de scène → titre).
+def marquer_doublons(liste: list[dict]) -> None:
+    """Doublon possible : même numéro (ou même titre sans numéro) et durées à moins de 5 % ; la 1re reste."""
+    vus: dict[object, dict] = {}
+    for sc in liste:
+        cle = sc["numero"] if sc["numero"] is not None else ("titre", normaliser(sc["titre"]))
+        if cle in vus and proches(vus[cle]["duree"], sc["duree"]):
+            sc["doublon"] = True
+            continue
+        vus.setdefault(cle, sc)
 
-    Pure (aucun appel réseau) : c'est ce que testent les tests."""
+
+def calculer(scenes: list[dict], groupes: list[dict], titres_iafd: dict[str, str]) -> list[dict]:
+    """Propositions à partir des scènes, des groupes existants et des titres IAFD déjà lus (id de scène → titre)."""
     films_entiers: dict[str, dict] = {}
     for s in scenes:
         if est_film_entier(s) and normaliser(s.get("title")):
@@ -363,6 +388,28 @@ def calculer(scenes: list[dict], groupes: list[dict], titres_iafd: dict[str, str
             p["scenes"].setdefault(str(s["id"]), resume_scene(s, "iafd"))
             p["indices"].add("iafd")
 
+    # Film entier partagé par plusieurs studios : même film, une seule proposition (choix du 05/12/2026),
+    # au studio du film entier s'il en a un, sinon à celui qui a le plus de scènes.
+    par_titre: dict[str, list[tuple[str, str]]] = {}
+    for cle in paquets:
+        par_titre.setdefault(cle[1], []).append(cle)
+    for titre, cles in par_titre.items():
+        entier = films_entiers.get(titre)
+        if not entier or len(cles) < 2:
+            continue
+        studio_entier = str((entier.get("studio") or {}).get("id") or "")
+        cles.sort(key=lambda c: (c[0] != studio_entier, -len(paquets[c]["scenes"])))
+        garde = paquets[cles[0]]
+        if entier.get("studio") and cles[0][0] != studio_entier:
+            garde["studio"] = {"id": studio_entier, "name": entier["studio"].get("name") or ""}
+        for c in cles[1:]:
+            autre = paquets.pop(c)
+            garde["scenes"].update({k: v for k, v in autre["scenes"].items() if k not in garde["scenes"]})
+            garde["indices"] |= autre["indices"]
+        garde["indices"].add("studios_reunis")
+        if cles[0][0] != str(garde["studio"]["id"]):
+            paquets[(str(garde["studio"]["id"]), titre)] = paquets.pop(cles[0])
+
     index_groupes = {}
     for g in groupes:
         index_groupes.setdefault((str((g.get("studio") or {}).get("id") or ""), normaliser(g.get("name"))), g)
@@ -371,17 +418,7 @@ def calculer(scenes: list[dict], groupes: list[dict], titres_iafd: dict[str, str
     for (studio_id, cle_titre), p in sorted(paquets.items(), key=lambda kv: (kv[1]["studio"]["name"], kv[0][1])):
         entier = films_entiers.get(cle_titre)
         liste = sorted(p["scenes"].values(), key=lambda x: (x["numero"] is None, x["numero"] or 0, x["date"], x["id"]))
-        # Doublons possibles : même numéro, durées à moins de 5 % ; seule la première reste cochée.
-        vus: dict[int, dict] = {}
-        for sc in liste:
-            n = sc["numero"]
-            if n is not None and n in vus:
-                a, b = vus[n]["duree"], sc["duree"]
-                if a and b and abs(a - b) / max(a, b) < 0.05:
-                    sc["doublon"] = True
-                    continue
-            if n is not None:
-                vus.setdefault(n, sc)
+        marquer_doublons(liste)
         # Positions : film entier 0, parties = leur numéro, scènes sans numéro ensuite (ordre de date).
         suivante = max([sc["numero"] or 0 for sc in liste] + [0]) + 1
         for sc in liste:
@@ -394,10 +431,9 @@ def calculer(scenes: list[dict], groupes: list[dict], titres_iafd: dict[str, str
             fe["position"], fe["film_entier"] = 0, True
             liste.insert(0, fe)
             p["indices"].add("film_entier")
-        utiles = [sc for sc in liste if not sc["doublon"]]
-        if len(utiles) < 2:
+        if len([sc for sc in liste if not sc["doublon"]]) < 2:
             continue                                   # seuil : 2 scènes, ou 1 scène + le film entier
-        # Groupe existant du même studio, ou sans studio (posé à la main) : on le complète au lieu d'en créer un autre.
+        # Groupe existant du même studio, ou sans studio (posé à la main) : on le complète.
         existant = index_groupes.get((studio_id, cle_titre)) or index_groupes.get(("", cle_titre))
         mode = "nouveau"
         if existant:
@@ -405,6 +441,8 @@ def calculer(scenes: list[dict], groupes: list[dict], titres_iafd: dict[str, str
             if not liste:
                 continue                               # déjà complet
             mode = "completer"
+        # « Episode » : sûr quand le film entier du même titre existe (choix du 05/12/2026).
+        serie = any(sc["serie"] for sc in liste) and not entier
         propositions.append({
             "cle": f"{studio_id}|{cle_titre}",
             "titre": entier.get("title").strip() if entier else p["titre"],
@@ -412,10 +450,67 @@ def calculer(scenes: list[dict], groupes: list[dict], titres_iafd: dict[str, str
             "mode": mode,
             "groupe_existant": {"id": str(existant["id"]), "name": existant["name"]} if existant else None,
             "indices": sorted(p["indices"]),
-            "sure": not any(sc["doublon"] or sc["serie"] for sc in liste),
+            "sure": not serie and not any(sc["doublon"] for sc in liste),
+            "film_entier": {"id": str(entier["id"]), "titre": entier.get("title") or ""} if entier else None,
+            "adresse_iafd": next((adresse(s, MOTIF_IAFD) for s in scenes if str(s["id"]) in p["scenes"]
+                                  and p["scenes"][str(s["id"])]["indice"] == "iafd" and adresse(s, MOTIF_IAFD)),
+                                 None),
             "scenes": liste,
         })
     return propositions
+
+
+def mesurer_scene_n(scenes: list[dict], propositions: list[dict]) -> dict:
+    """Films que la règle « Scene N » ajouterait (scènes pas déjà dans une proposition) ; rien n'est proposé."""
+    deja = {sc["id"] for p in propositions for sc in p["scenes"]}
+    films_entiers = {normaliser(s.get("title")) for s in scenes if est_film_entier(s)}
+    paquets: dict[tuple[str, str], list] = {}
+    for s in scenes:
+        if str(s["id"]) in deja or est_film_entier(s) or not s.get("studio"):
+            continue
+        b = base_scene(s.get("title"))
+        if b:
+            paquets.setdefault((str(s["studio"]["id"]), normaliser(b[0])), []).append((b, s))
+    films = []
+    for (_, cle), lot in sorted(paquets.items()):
+        avec_entier = cle in films_entiers
+        if len(lot) >= 2 or avec_entier:
+            films.append({"titre": lot[0][0][0], "studio": lot[0][1]["studio"].get("name") or "",
+                          "film_entier": avec_entier,
+                          "scenes": [f"{b[1]}:{s.get('title')}" for b, s in sorted(lot, key=lambda x: x[0][1])]})
+    return {"films": len(films), "avec_film_entier": sum(1 for f in films if f["film_entier"]),
+            "exemples": films[:15]}
+
+
+def mesurer_gevi(stash: Connexion, scenes: list[dict], cache: Cache) -> dict:
+    """GEVI : adresses partagées par plusieurs scènes (= même film ?) et scraper de groupe sur un échantillon."""
+    par_adresse: dict[str, list[dict]] = {}
+    sortes: dict[str, int] = {}
+    for s in scenes:
+        u = adresse(s, MOTIF_GEVI)
+        if u:
+            u = u.split("#")[0].rstrip("/")
+            par_adresse.setdefault(u, []).append(s)
+            sorte = (re.sub(MOTIF_GEVI, "", u).split("/") or ["?"])[0] or "?"
+            sortes[sorte] = sortes.get(sorte, 0) + 1
+    partagees = {u: l for u, l in par_adresse.items() if len(l) >= 2}
+    etat = {"appels": 0, "erreurs": 0}
+    noms = []
+    for u in list(par_adresse)[:ECHANTILLON_GEVI]:
+        n = nom_groupe_par_url(stash, cache, "gevi-groupe", u, etat)
+        if n:
+            noms.append({"adresse_sorte": (re.sub(MOTIF_GEVI, "", u).split("/") or ["?"])[0],
+                         "film": n, "scene": par_adresse[u][0].get("title") or ""})
+    return {
+        "scenes_liees": sum(len(l) for l in par_adresse.values()),
+        "adresses": len(par_adresse),
+        "sortes_d_adresse": sortes,
+        "adresses_partagees": len(partagees),
+        "scenes_sur_adresse_partagee": sum(len(l) for l in partagees.values()),
+        "exemples_partages": [{"scenes": [s.get("title") for s in l][:6]} for l in list(partagees.values())[:10]],
+        "scraper_groupe": {"echantillon": min(ECHANTILLON_GEVI, len(par_adresse)), "avec_nom": len(noms),
+                           "erreurs": etat["erreurs"], "exemples": noms[:10]},
+    }
 
 
 # ---------------------------------------------------------------------------------------------------------
@@ -453,18 +548,10 @@ def tache_calculer(stash: Connexion, cache: Cache | None = None) -> dict:
 
     propositions = calculer(scenes, groupes, titres_iafd)
     progression(0.85)
-
-    sondes = []
-    try:
-        boites = stash.requete(REQ_STASH_BOX).get("configuration", {}).get("general", {}).get("stashBoxes") or []
-    except Injoignable:
-        boites = []
-    for b in boites:
-        sondes.append(sonder_stash_box(b, scenes, cache))
-    sondes.append(sonder_gevi(stash, scenes, cache))
-    for so in sondes:
-        if so["etat"] not in ("ok", "aucun champ de film", "aucune scène liée"):
-            injoignables.append(f"{so['source']} ({so['etat']})")
+    scene_n = mesurer_scene_n(scenes, propositions)
+    gevi = mesurer_gevi(stash, scenes, cache)
+    if gevi["scraper_groupe"]["erreurs"]:
+        injoignables.append(f"GEVI ({gevi['scraper_groupe']['erreurs']} erreurs)")
     cache.enregistrer()
     progression(0.98)
 
@@ -485,19 +572,18 @@ def tache_calculer(stash: Connexion, cache: Cache | None = None) -> dict:
             "part": sum(1 for p in propositions if "part" in p["indices"]),
             "iafd": sum(1 for p in propositions if "iafd" in p["indices"]),
             "film_entier": sum(1 for p in propositions if "film_entier" in p["indices"]),
+            "studios_reunis": sum(1 for p in propositions if "studios_reunis" in p["indices"]),
             "iafd_scenes_lues": len(a_lire),
             "iafd_appels": etat_iafd["appels"],
         },
-        "sondes": sondes,
+        "mesure_scene_n": scene_n,
+        "mesure_gevi": gevi,
         "sources_injoignables": injoignables,
         "seuil_abandon": SEUIL_ABANDON,
         "sous_le_seuil": films < SEUIL_ABANDON,
+        "sauvegarde_faite": False,
     }
-    temporaire = FICHIER_PROPOSITIONS + ".tmp"
-    with open(temporaire, "w", encoding="utf-8") as f:
-        json.dump({"resume": resume, "propositions": propositions}, f, ensure_ascii=False, indent=1)
-    os.replace(temporaire, FICHIER_PROPOSITIONS)
-
+    ecrire_json(FICHIER_PROPOSITIONS, {"resume": resume, "propositions": propositions}, indent=1)
     ecrire_resume(resume, propositions)
     progression(1.0)
     return resume
@@ -509,10 +595,19 @@ def ecrire_resume(resume: dict, propositions: list[dict]) -> None:
                  f"({resume['nouveaux_groupes']} nouveaux groupes, {resume['groupes_a_completer']} à compléter, "
                  f"{resume['propositions_sures']} sûrs)")
     journal("i", f"Bobine : par indice — Part N {pi['part']}, IAFD {pi['iafd']} "
-                 f"({pi['iafd_scenes_lues']} fiches, {pi['iafd_appels']} appels), film entier {pi['film_entier']}")
-    for so in resume["sondes"]:
-        journal("i", f"Bobine : mesure {so['source']} — {so['scenes_liees']} scènes liées, "
-                     f"{so['avec_film']}/{so['echantillon']} avec un film dans l'échantillon ({so['etat']})")
+                 f"({pi['iafd_scenes_lues']} fiches, {pi['iafd_appels']} appels), film entier {pi['film_entier']}, "
+                 f"studios réunis {pi['studios_reunis']}")
+    sn = resume["mesure_scene_n"]
+    journal("i", f"Bobine : mesure « Scene N » — {sn['films']} films en plus ({sn['avec_film_entier']} avec "
+                 f"film entier)")
+    for f in sn["exemples"][:5]:
+        journal("i", f"Bobine : exemple « Scene N » — « {f['titre']} » ({f['studio']}) : {', '.join(f['scenes'])}")
+    g = resume["mesure_gevi"]
+    sg = g["scraper_groupe"]
+    journal("i", f"Bobine : mesure GEVI — {g['scenes_liees']} scènes, {g['adresses']} adresses "
+                 f"({json.dumps(g['sortes_d_adresse'], ensure_ascii=False)}), {g['adresses_partagees']} partagées "
+                 f"par {g['scenes_sur_adresse_partagee']} scènes ; scraper de groupe : {sg['avec_nom']}/"
+                 f"{sg['echantillon']} avec un nom")
     if resume["sources_injoignables"]:
         journal("w", "Bobine : sources injoignables : " + ", ".join(resume["sources_injoignables"]))
     for p in propositions[:NB_EXEMPLES]:
@@ -525,17 +620,181 @@ def ecrire_resume(resume: dict, propositions: list[dict]) -> None:
     journal("i", f"Bobine : détail dans {FICHIER_PROPOSITIONS}")
 
 
+# ---------------------------------------------------------------------------------------------------------
+# Écritures (étape 2)
+
+
+def duree_en_secondes(texte: str | None) -> int | None:
+    """« 108:00 » (minutes:secondes) ou « 1:48:00 » → secondes."""
+    if not texte:
+        return None
+    try:
+        morceaux = [int(x) for x in str(texte).strip().split(":")]
+    except ValueError:
+        return None
+    total = 0
+    for m in morceaux:
+        total = total * 60 + m
+    return total if len(morceaux) > 1 else total * 60
+
+
+def choisir_proposition(propositions: list[dict], titre: str) -> dict:
+    """La proposition dont le titre (ou la clé) correspond au réglage « Film à créer (essai) »."""
+    voulu = normaliser(titre)
+    if not voulu:
+        raise Refus("le réglage « Film à créer (essai) » est vide : y mettre le titre d'un film proposé")
+    trouves = [p for p in propositions if normaliser(p["titre"]) == voulu or p["cle"] == titre.strip()]
+    if not trouves:
+        raise Refus(f"aucun film proposé ne s'appelle « {titre} » dans le dernier calcul")
+    if len(trouves) > 1:
+        raise Refus(f"« {titre} » correspond à {len(trouves)} propositions (studios "
+                    f"{', '.join(p['studio']['name'] for p in trouves)}) : mettre la clé, ex. « {trouves[0]['cle']} »")
+    return trouves[0]
+
+
+def ajouter_scenes(stash: Connexion, groupe_id: str, scenes: list[dict]) -> list[str]:
+    """Ajoute les scènes au groupe avec leur position, en GARDANT les groupes déjà posés sur chaque scène
+    (sceneUpdate remplace toute la liste)."""
+    ajoutees = []
+    for sc in scenes:
+        actuelle = stash.requete(REQ_GROUPES_SCENE, {"id": sc["id"]}).get("findScene") or {}
+        liste = [{"group_id": str(g["group"]["id"]), "scene_index": g.get("scene_index")}
+                 for g in actuelle.get("groups") or [] if g.get("group")]
+        if any(g["group_id"] == str(groupe_id) for g in liste):
+            continue
+        liste.append({"group_id": str(groupe_id), "scene_index": sc["position"]})
+        stash.ecrire(MUT_SCENE, {"i": {"id": sc["id"], "groups": liste}})
+        ajoutees.append(sc["id"])
+    return ajoutees
+
+
+def tache_creer(stash: Connexion, reglages: dict) -> dict:
+    stash.ecritures_autorisees = bool(reglages.get("ecritures"))
+    donnees = lire_json(FICHIER_PROPOSITIONS, None)
+    if not donnees:
+        raise Refus("aucun calcul : lancer d'abord « Bobine : calculer (à blanc) »")
+    p = choisir_proposition(donnees["propositions"], str(reglages.get("essai") or ""))
+    scenes = [sc for sc in p["scenes"] if not sc.get("doublon")]
+    if not stash.ecritures_autorisees:
+        raise Refus("« Autoriser les écritures » n'est pas coché dans les réglages de Bobine")
+
+    # Sauvegarde de la base de Stash avant la première écriture de ce calcul.
+    if not donnees["resume"].get("sauvegarde_faite"):
+        chemin = stash.ecrire(MUT_SAUVEGARDE).get("backupDatabase")
+        journal("i", f"Bobine : sauvegarde de Stash faite ({chemin or 'dossier des sauvegardes'})")
+        donnees["resume"]["sauvegarde_faite"] = True
+        ecrire_json(FICHIER_PROPOSITIONS, donnees, indent=1)
+
+    # Anti-doublon : juste avant de créer, un groupe du même nom (même studio ou sans studio) existe-t-il ?
+    existants = stash.requete(REQ_GROUPES_NOM, {"n": p["titre"]}).get("findGroups", {}).get("groups") or []
+    if p["mode"] == "completer" and p.get("groupe_existant"):
+        existants = existants or [{"id": p["groupe_existant"]["id"], "name": p["groupe_existant"]["name"],
+                                   "studio": {"id": p["studio"]["id"]}}]
+    meme = [g for g in existants if normaliser(g["name"]) == normaliser(p["titre"])
+            and str((g.get("studio") or {}).get("id") or "") in ("", str(p["studio"]["id"]))]
+
+    if meme:
+        groupe = meme[0]
+        ajoutees = ajouter_scenes(stash, groupe["id"], scenes)
+        entree = {"groupe_id": str(groupe["id"]), "nom": groupe["name"], "cree": False, "cle": p["cle"],
+                  "scenes_ajoutees": ajoutees}
+        message = f"groupe « {groupe['name']} » ({groupe['id']}) complété : {len(ajoutees)} scènes ajoutées"
+    else:
+        entree_groupe = {"name": p["titre"], "studio_id": p["studio"]["id"] or None}
+        entier = next((sc for sc in scenes if sc.get("film_entier")), None)
+        date = (entier or {}).get("date") or next((sc["date"] for sc in scenes if sc["date"]), "")
+        if date:
+            entree_groupe["date"] = date
+        if entier:
+            image = stash.image(f"/scene/{entier['id']}/screenshot")
+            if image:
+                entree_groupe["front_image"] = image
+        if p.get("adresse_iafd"):
+            # Scraper de groupe : seulement les champs vides ; jamais son nom ni son studio.
+            try:
+                f = stash.requete(REQ_GROUPE_URL_COMPLET, {"u": p["adresse_iafd"]}).get("scrapeGroupURL") or {}
+            except Injoignable:
+                f = {}
+            for cle_s, cle_g in (("synopsis", "synopsis"), ("director", "director"), ("back_image", "back_image")):
+                if f.get(cle_s) and not entree_groupe.get(cle_g):
+                    entree_groupe[cle_g] = f[cle_s]
+            if f.get("urls"):
+                entree_groupe["urls"] = f["urls"]
+            if duree_en_secondes(f.get("duration")):
+                entree_groupe["duration"] = duree_en_secondes(f.get("duration"))
+            if f.get("date") and not entree_groupe.get("date"):
+                entree_groupe["date"] = f["date"]
+        groupe = stash.ecrire(MUT_GROUPE, {"i": entree_groupe}).get("groupCreate") or {}
+        if not groupe.get("id"):
+            raise Injoignable("Stash n'a pas rendu le groupe créé")
+        ajoutees = ajouter_scenes(stash, groupe["id"], scenes)
+        entree = {"groupe_id": str(groupe["id"]), "nom": groupe.get("name") or p["titre"], "cree": True,
+                  "cle": p["cle"], "scenes_ajoutees": ajoutees}
+        message = f"groupe « {entree['nom']} » ({groupe['id']}) créé : {len(ajoutees)} scènes"
+
+    entree["date"] = datetime.now(timezone.utc).isoformat(timespec="seconds")
+    creations = lire_json(FICHIER_CREATIONS, [])
+    creations.append(entree)
+    ecrire_json(FICHIER_CREATIONS, creations, indent=1)
+    journal("i", f"Bobine : {message}")
+    return {"message": message, **entree}
+
+
+def tache_annuler(stash: Connexion, reglages: dict) -> dict:
+    stash.ecritures_autorisees = bool(reglages.get("ecritures"))
+    creations = lire_json(FICHIER_CREATIONS, [])
+    restantes = [c for c in creations if not c.get("annulee")]
+    if not restantes:
+        raise Refus("rien à annuler")
+    c = restantes[-1]
+    groupe = stash.requete(REQ_GROUPE, {"id": c["groupe_id"]}).get("findGroup")
+    if not groupe:
+        raise Refus(f"le groupe {c['groupe_id']} n'existe plus")
+    if not stash.ecritures_autorisees:
+        raise Refus("« Autoriser les écritures » n'est pas coché dans les réglages de Bobine")
+    ids = {str(s["id"]) for s in groupe.get("scenes") or []}
+    if c["cree"]:
+        # Seulement si personne n'y a touché : même nom, mêmes scènes que celles que Bobine a mises.
+        if normaliser(groupe["name"]) != normaliser(c["nom"]) or ids != set(c["scenes_ajoutees"]):
+            raise Refus(f"le groupe « {groupe['name']} » a changé depuis sa création : à défaire à la main")
+        stash.ecrire(MUT_DETRUIRE, {"i": {"id": c["groupe_id"]}})
+        message = f"groupe « {c['nom']} » ({c['groupe_id']}) supprimé"
+    else:
+        for sid in c["scenes_ajoutees"]:
+            if sid not in ids:
+                continue
+            actuelle = stash.requete(REQ_GROUPES_SCENE, {"id": sid}).get("findScene") or {}
+            liste = [{"group_id": str(g["group"]["id"]), "scene_index": g.get("scene_index")}
+                     for g in actuelle.get("groups") or [] if g.get("group") and str(g["group"]["id"]) != c["groupe_id"]]
+            stash.ecrire(MUT_SCENE, {"i": {"id": sid, "groups": liste}})
+        message = f"{len(c['scenes_ajoutees'])} scènes retirées du groupe « {c['nom']} » ({c['groupe_id']})"
+    c["annulee"] = datetime.now(timezone.utc).isoformat(timespec="seconds")
+    ecrire_json(FICHIER_CREATIONS, creations, indent=1)
+    journal("i", f"Bobine : annulation — {message}")
+    return {"message": message}
+
+
+# ---------------------------------------------------------------------------------------------------------
+
+
 def principal(entree: dict) -> dict:
     mode = (entree.get("args") or {}).get("mode") or "calculer"
-    if mode != "calculer":
-        journal("w", f"Bobine {VERSION} : opération « {mode} » pas encore disponible (étape 1 : calcul à blanc)")
-        return {"error": f"opération inconnue : {mode}"}
     stash = Connexion(entree.get("server_connection") or {})
     try:
-        resume = tache_calculer(stash)
+        if mode == "calculer":
+            return {"output": tache_calculer(stash)}
+        if mode == "creer":
+            return {"output": tache_creer(stash, lire_reglages(stash))}
+        if mode == "annuler":
+            return {"output": tache_annuler(stash, lire_reglages(stash))}
+    except Refus as e:
+        journal("w", f"Bobine : refusé — {e}")
+        return {"error": str(e)}
     except Injoignable as e:
+        journal("e", f"Bobine : Stash injoignable ou en erreur — {e}")
         return {"error": f"Stash injoignable : {e}"}
-    return {"output": resume}
+    journal("w", f"Bobine {VERSION} : opération « {mode} » inconnue")
+    return {"error": f"opération inconnue : {mode}"}
 
 
 if __name__ == "__main__":

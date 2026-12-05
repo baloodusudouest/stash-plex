@@ -1,13 +1,30 @@
 name: Bobine
-description: Propose de ranger en Groupes les scènes d'un même film (« Part N », fiche IAFD), film entier en tête. Version 0.1.0 = calcul à blanc, n'écrit rien dans Stash.
-version: 0.1.0
+description: Propose de ranger en Groupes les scènes d'un même film (« Part N », fiche IAFD), film entier en tête. 0.2.0 = calcul à blanc + création d'un film d'essai et annulation.
+version: 0.2.0
 url: https://github.com/baloodusudouest/stash-plex
 exec:
   - python3
   - "{pluginDir}/bobine.py"
 interface: raw
+settings:
+  ecritures:
+    displayName: Autoriser les écritures
+    description: Décoché, Bobine ne fait que calculer. Coché, les tâches « créer » et « annuler » peuvent écrire dans Stash (sauvegarde de la base avant la première écriture).
+    type: BOOLEAN
+  essai:
+    displayName: Film à créer (essai)
+    description: Titre d'un film du dernier calcul (ou sa clé « studio|titre » si le titre existe chez deux studios), créé par la tâche « créer le film de l'essai ».
+    type: STRING
 tasks:
   - name: "Bobine : calculer (à blanc)"
-    description: Lit toutes les scènes, cherche les films (Part N, IAFD, film entier du dossier movies, mesure de StashDB, ThePornDB et GEVI), écrit propositions.json dans le dossier du plugin et un résumé dans le journal. Aucune écriture dans Stash.
+    description: Lit toutes les scènes, cherche les films (Part N, IAFD, film entier du dossier movies ; mesure de « Scene N » et de GEVI), écrit propositions.json et un résumé dans le journal. Aucune écriture dans Stash.
     defaultArgs:
       mode: calculer
+  - name: "Bobine : créer le film de l'essai"
+    description: Crée le groupe du film indiqué dans « Film à créer (essai) » (ou complète le groupe existant), avec le film entier en position 0. Seulement si « Autoriser les écritures » est coché.
+    defaultArgs:
+      mode: creer
+  - name: "Bobine : annuler la dernière création"
+    description: Supprime le dernier groupe créé par Bobine (ou retire les scènes qu'il a ajoutées), seulement si personne ne l'a modifié depuis.
+    defaultArgs:
+      mode: annuler
