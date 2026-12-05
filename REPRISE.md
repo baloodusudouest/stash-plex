@@ -9,7 +9,7 @@
 - Une actualisation passe par l'agent de la bibliothèque, pas par celui de la correspondance.
 
 ## État au 04/12/2026 (0.1.0)
-- Code et tests (61, sans réseau) faits ; dossier et arbitrages dans le projet Claude (`claude/stash-plex-dossier.md`, `claude/stash-plex-conseil.md`).
+- Code et tests (64, sans réseau) faits ; dossier et arbitrages dans le projet Claude (`claude/stash-plex-dossier.md`, `claude/stash-plex-conseil.md`).
 - **Jamais essayé sur un vrai Plex ni un vrai Stash.**
 
 ## Inconnues à lever sur la vraie installation (dans cet ordre)
@@ -32,6 +32,6 @@
 
 ## Reste à faire
 - 0.4.0 (films reconstitués, jaquettes) : jamais essayé sur la vraie installation ; requêtes vers Stash vérifiées en lecture seule (moins de 0,4 s).
-- ThePornDB comme 3e source de jaquettes : lire d'abord la documentation de son API de films (rien de deviné).
+- 0.8.0 (IAFD, ThePornDB) : jamais essayé sur la vraie installation ; la forme de la réponse de ThePornDB vient d'un client public (achenglike/theporndb-mcp), pas de sa documentation (page non lisible sans navigateur).
 - Retirer une collection quand un favori disparaît (aujourd'hui : jamais retirée).
 - 0.2.0 (photos des performers par les stash-box) : jamais essayé sur la vraie installation.

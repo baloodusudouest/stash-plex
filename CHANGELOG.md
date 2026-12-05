@@ -1,5 +1,11 @@
 # Changements
 
+## 0.8.0 — 05/12/2026
+- Film d'une scène par IAFD : quand une scène sans « Part N » a une adresse IAFD de fiche de titre, stash-plex demande au scraper IAFD de Stash (lecture seule) le titre de cette fiche ; s'il diffère du titre de la scène, c'est son film (`Film: …`). Réponses gardées 7 jours. Mesuré sur une vraie installation : 420 scènes avec une adresse IAFD, 0,2 à 1 s par fiche.
+- Le film entier du dossier `movies` (titre identique) est ajouté à la collection dès qu'une de ses scènes y entre.
+- Pochettes : ThePornDB en 3e source après le film entier et TMDB (`/movies?parse=`, jeton de la stash-box ThePornDB configurée dans Stash, titre identique seulement).
+- Non retenus, essais à l'appui : GEVI (le scraper ne renvoie pas le film d'un épisode), data18 et AdultEmpire (aucune adresse dans Stash, pas de recherche par titre), IAFD pour les pochettes (il n'en a pas).
+
 ## 0.7.1 — 05/12/2026
 - Affiche : plus d'image de fond (`art`) dans la fiche ; vu sur une vraie installation, Plex prenait cette capture en paysage pour affiche (tronquée). Une affiche en paysage venue du fournisseur et choisie par Plex est remplacée par celle de stash-plex ; l'affiche envoyée par stash-plex passe avant celle téléchargée chez le fournisseur.
 

@@ -21,6 +21,7 @@ CHAMPS_SCENE = """
   studio { id name image_path parent_studio { id name image_path } }
   performers { id name image_path stash_ids { endpoint stash_id } }
   files { path basename }
+  urls
 """
 
 REQ_PAR_CHEMIN = (
@@ -32,6 +33,7 @@ REQ_NOMS = (
     "query NomsDeFichiers($p: Int) { findScenes(filter: {per_page: 1000, page: $p, sort: \"id\", direction: ASC})"
     " { scenes { id files { basename } } } }"
 )
+REQ_GROUPE_URL = "query GroupeURL($u: String!) { scrapeGroupURL(url: $u) { name } }"
 REQ_COMPTE = "query Compte($f: SceneFilterType) { findScenes(scene_filter: $f, filter: {per_page: 0}) { count } }"
 REQ_PERFORMERS_FAVORIS = (
     "query PerformersFavoris { findPerformers(performer_filter: {filter_favorites: true},"
@@ -74,6 +76,7 @@ class Stash:
         # recherche par expression régulière sur 10 000 chemins ≈ 2 à 10 s → délai large.
         self.client = client or httpx.Client(timeout=30)
         self.cache = _Cache(cache_secondes)
+        self.cache_long = _Cache(7 * 86400)               # réponses des scrapers (sites externes) : 7 jours
         self.noms: dict[str, list[str]] | None = None   # nom de fichier → scènes ; None tant que non construit
         self.noms_construits_a: float = 0.0
         self._verrou_noms = threading.Lock()
@@ -166,16 +169,42 @@ class Stash:
         self.cache.ecrire(cle, n)
         return n
 
-    def film_entier(self, base: str) -> str | None:
-        """Capture (couverture) d'un film entier du dossier « movies » portant exactement ce titre, s'il existe."""
+    def scene_film_entier(self, base: str) -> dict | None:
+        """Le film entier du dossier « movies » portant exactement ce titre, s'il existe."""
+        cle = f"entier:{base.lower()}"
+        en_cache = self.cache.lire(cle)
+        if en_cache is not None:
+            return en_cache or None
         f = {"title": {"value": "(?i)^" + echapper(base) + r"\s*$", "modifier": "MATCHES_REGEX"},
              "path": {"value": "(^|/)movies/", "modifier": "MATCHES_REGEX"}}
         scenes = self.requete(REQ_PAR_CHEMIN, {"f": f}).get("findScenes", {}).get("scenes") or []
-        for sc in scenes:
-            capture = (sc.get("paths") or {}).get("screenshot")
-            if capture:
-                return capture
-        return None
+        trouve = scenes[0] if scenes else {}
+        self.cache.ecrire(cle, trouve)
+        return trouve or None
+
+    def film_entier(self, base: str) -> str | None:
+        """Capture (couverture) d'un film entier du dossier « movies » portant exactement ce titre, s'il existe."""
+        sc = self.scene_film_entier(base)
+        return ((sc or {}).get("paths") or {}).get("screenshot")
+
+    def titre_iafd(self, url: str) -> str | None:
+        """Titre de la fiche IAFD d'une adresse (scraper IAFD de Stash, lecture seule : rien n'est enregistré).
+
+        Vu le 05/12/2026 : l'adresse IAFD d'une scène mène à la fiche du titre ; quand ce titre diffère de celui
+        de la scène, c'est le film auquel elle appartient."""
+        cle = f"iafd:{url}"
+        en_cache = self.cache_long.lire(cle)
+        if en_cache is not None:
+            return en_cache or None
+        try:
+            g = self.requete(REQ_GROUPE_URL, {"u": url}).get("scrapeGroupURL") or {}
+        except StashInjoignable:
+            return None                                   # non mis en cache : nouvel essai plus tard
+        nom = str(g.get("name") or "").strip()
+        if "invalid or outdated" in nom.lower():
+            nom = ""
+        self.cache_long.ecrire(cle, nom)
+        return nom or None
 
     def oublier(self, scene_id: str) -> None:
         self.cache.valeurs.pop(f"scene:{scene_id}", None)
