@@ -176,3 +176,51 @@ def test_pochette_performer_posee_a_la_main_respectee():
     for _ in range(4):
         app.state.travaux.traiter_dus(float("inf"))
     assert not [a for a in plex.ecritures() if a[1] == "/library/metadata/5000/posters"]
+
+
+def test_film_trouve_par_iafd():
+    """Vu le 05/12/2026 : l'adresse IAFD d'une scène mène à la fiche de son film quand les titres diffèrent."""
+    url_film = "https://www.iafd.com/title.rme/id=film-1"
+    url_seule = "https://www.iafd.com/title.rme/id=scene-2"
+    stash = FauxStash([scene("41", "s41.mp4", title="Nino et Kris", urls=[url_film]),
+                       scene("42", "s42.mp4", title="Scene Web", urls=[url_seule])])
+    stash.iafd = {url_film: "Grand Film Test", url_seule: "Scene Web"}
+    plex = FauxPlex({"401": "41", "402": "42"})
+    app, c = fabriquer(stash, plex)
+    _poser(app, c, "41")
+    _poser(app, c, "42")
+    poses = [v for a in plex.ecritures() if a[1] == "/library/sections/3/all" for v in a[2].values()]
+    assert "Film: Grand Film Test" in poses
+    assert not any(v == "Film: Scene Web" for v in poses)      # même titre que la scène : pas de film
+    # le scraper n'est appelé qu'une fois par adresse
+    c.get("/library/metadata/stash-41")
+    app.state.travaux.traiter_dus(float("inf"))
+    assert sum("scrapeGroupURL" in q for q in stash.requetes) == 2
+
+
+def test_tpdb_apres_tmdb_titre_exact():
+    def tpdb(requete: httpx.Request) -> httpx.Response:
+        if requete.url.host == "api.theporndb.net":
+            assert requete.headers["Authorization"] == "Bearer cle-tpdb"
+            assert requete.url.params["parse"] == "Forever Test"
+            return httpx.Response(200, json={"data": [
+                {"title": "Forever Test 2", "posters": {"large": "https://cdn.tpdb.test/mauvais.jpg"}},
+                {"title": "Forever Test", "posters": {"large": "https://cdn.tpdb.test/bon.jpg"}}]})
+        assert str(requete.url) == "https://cdn.tpdb.test/bon.jpg"
+        from tests.faux import image_test
+        return httpx.Response(200, content=image_test())
+
+    from app.stash import Stash
+    s = Stash("http://stash.test", client=httpx.Client(transport=httpx.MockTransport(_stash_avec_parties(False))))
+    j = Jaquettes(s, "", client=httpx.Client(transport=httpx.MockTransport(tpdb)), tpdb_cle=lambda: "cle-tpdb")
+    octets, source = j.image("Forever Test")
+    assert source == "tpdb" and octets
+
+
+def test_film_entier_rejoint_la_collection_depuis_une_partie():
+    stash = _stash_avec_parties()
+    plex = FauxPlex({"201": "21", "300": "30"})
+    app, c = fabriquer(stash, plex)
+    _poser(app, c, "21")
+    ajouts = [a for a in plex.ecritures() if a[1] == "/library/sections/3/all" and a[2].get("id") == "300"]
+    assert ajouts and "Film: Forever Test" in ajouts[0][2].values()

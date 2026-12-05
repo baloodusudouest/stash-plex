@@ -46,6 +46,7 @@ class FauxStash:
         self.scenes = scenes or []
         self.requetes: list[str] = []
         self.en_panne = False
+        self.iafd: dict[str, str] = {}                 # adresse IAFD → titre de la fiche (scraper IAFD de Stash)
 
     def _filtrer(self, f: dict) -> list[dict]:
         return _filtrer_scenes(self.scenes, f)
@@ -70,6 +71,9 @@ class FauxStash:
         if "findScene(" in texte:
             s = next((s for s in self.scenes if s["id"] == var["id"]), None)
             return httpx.Response(200, json={"data": {"findScene": s}})
+        if "scrapeGroupURL" in texte:
+            nom = self.iafd.get(var.get("u"), "invalid or outdated page")
+            return httpx.Response(200, json={"data": {"scrapeGroupURL": {"name": nom}}})
         if "StashBoxes" in texte:
             return httpx.Response(200, json={"data": {"configuration": {"general": {"stashBoxes": [
                 {"endpoint": "https://boite-b.test/graphql", "api_key": "cle-b"},

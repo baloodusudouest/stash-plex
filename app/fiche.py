@@ -43,6 +43,14 @@ def numero_partie(titre: str | None) -> int | None:
     return total
 
 
+MOTIF_IAFD = re.compile(r"^https?://(?:www\.)?iafd\.com/title\.rme/", re.I)
+
+
+def adresse_iafd(scene: dict) -> str | None:
+    """Adresse IAFD de fiche de titre d'une scène, s'il y en a une."""
+    return next((u for u in scene.get("urls") or [] if MOTIF_IAFD.match(str(u))), None)
+
+
 def normaliser(titre: str) -> str:
     """Pour comparer deux titres : minuscules, sans ponctuation ni espaces multiples."""
     return " ".join(re.sub(r"[^\w]+", " ", (titre or "").lower()).split())

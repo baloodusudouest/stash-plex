@@ -13,7 +13,7 @@ from PIL import Image
 from .affiche import VERSION as VERSION_AFFICHE
 from .affiche import affiche, version_affiche
 from .config import Reglages
-from .fiche import collections, normaliser, numero_partie, titre_de_base
+from .fiche import adresse_iafd, collections, normaliser, numero_partie, titre_de_base
 from .jaquettes import Jaquettes
 from .plex import Plex
 from .stash import Stash
@@ -47,8 +47,8 @@ class Travaux:
         self.stash = stash
         self.plex = plex
         self.etat = etat
-        self.jaquettes = jaquettes or Jaquettes(stash, reglages.tmdb_cle)
         self.photos = photos                                 # stash-box : photo d'un performer sans photo dans Stash
+        self.jaquettes = jaquettes or Jaquettes(stash, reglages.tmdb_cle, tpdb_cle=self._cle_tpdb)
         self.films: dict[str, tuple[str, str, str]] = {}    # clé → (section, titre de la collection, base) à illustrer
         self.films_faits: set[str] = set()                   # collections déjà traitées (illustrées ou sans source)
         self.ordres: dict[str, tuple[str, str]] = {}         # clé → (section, titre) des collections à ordonner
@@ -152,6 +152,8 @@ class Travaux:
             titre = self.reglages.prefixe_film + film
             cle = normaliser(titre)
             section = self.plex.element(sid, reconstruire=False)[1]
+            if not self.est_film_entier(scene):
+                self._ajouter_film_entier(film, titre)
             self.ordres[cle] = (section, titre)
             with self._verrou:                       # regroupé : l'ordre est posé une fois les éléments arrivés
                 self.en_attente[("ordre", cle)] = (time.monotonic() + 60.0, 0)
@@ -161,6 +163,15 @@ class Travaux:
                     self.en_attente[("jaquette", cle)] = (time.monotonic() + 30.0, 0)
         self._affiche(sid, envoyer=True, scene=scene)
         self.verifier_affiche(sid)
+
+    def _cle_tpdb(self) -> str:
+        """Clé ThePornDB : celle de la stash-box ThePornDB configurée dans Stash (même compte, même jeton)."""
+        if not self.photos:
+            return ""
+        try:
+            return next((cle for ep, cle in self.photos.boites() if "theporndb.net" in ep), "")
+        except Exception:
+            return ""
 
     @staticmethod
     def est_film_entier(scene: dict) -> bool:
@@ -176,9 +187,28 @@ class Travaux:
             return None
         base = titre_de_base(scene.get("title"))
         studio = (scene.get("studio") or {}).get("id")
-        if not base or not studio:
-            return None
-        return base if self.stash.parties(str(studio), base) >= 2 else None
+        if base and studio and self.stash.parties(str(studio), base) >= 2:
+            return base
+        # Sinon, IAFD : l'adresse IAFD de la scène mène à la fiche de son titre ; un titre différent = son film.
+        url = adresse_iafd(scene)
+        if url:
+            titre_iafd = self.stash.titre_iafd(url)
+            if titre_iafd and len(titre_iafd) >= 3 and normaliser(titre_iafd) != normaliser(scene.get("title") or ""):
+                return titre_iafd
+        return None
+
+    def _ajouter_film_entier(self, film: str, titre: str) -> None:
+        """Le film entier du dossier « movies » (titre identique) rejoint la collection de ses scènes."""
+        try:
+            entier = self.stash.scene_film_entier(film)
+        except Exception:
+            return
+        if not entier or not self.plex:
+            return
+        fid = str(entier["id"])
+        if self.plex.element(fid, reconstruire=False) is None:
+            return                                   # pas (encore) dans Plex : il s'ajoutera lui-même à sa relecture
+        self.plex.poser_collections(fid, [titre])
 
     def _portrait(self, cle: str, essai: int) -> None:
         """Pochette de la collection d'un performer favori : sa photo dans Stash, sinon celle de sa stash-box."""
@@ -253,7 +283,7 @@ class Travaux:
             return                                   # déjà illustrée (par nous ou à la main) : on n'y touche pas
         trouvee = self.jaquettes.image(base)
         if trouvee is None:
-            self.etat.douteuse(f"collection « {titre} » : aucune jaquette sûre (film entier, TMDB)")
+            self.etat.douteuse(f"collection « {titre} » : aucune jaquette sûre (film entier, TMDB, ThePornDB)")
             return
         octets, source = trouvee
         self.plex.illustrer_collection(str(collection["ratingKey"]), affiche(octets), f"{titre} ({source})")
