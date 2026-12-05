@@ -1,5 +1,10 @@
 # Changements
 
+## 0.10.0 — 05/12/2026
+- Pochette des collections **Site** : mosaïque de 6 scènes du site (tirées au hasard) assombrie en fond, logo du site bien visible au centre (sur une bande sombre ; pastille claire sous un logo sombre ; le nom écrit à défaut de logo).
+- Pochette des collections **Studio** (réseau) : logos des sites du réseau en fond (atténués), logo du réseau bien visible au centre. Un studio sans réseau parent prend la pochette d'un site.
+- Posées une fois par collection ; une pochette posée à la main est respectée ; nos anciennes pochettes (dessin plus ancien) seront remplacées. Logos PNG, WebP et SVG.
+
 ## 0.9.0 — 05/12/2026
 - Regroupement des films (parties « Part N », IAFD, film entier, pochettes TMDB et ThePornDB, ordre) mis en pause : coupé par défaut, réactivé par `STASH_PLEX_FILMS=1`. Restent : collections Site, Studio (réseau), performers favoris avec leur photo, affiches, photos des acteurs.
 

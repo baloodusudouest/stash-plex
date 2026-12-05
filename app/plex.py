@@ -169,6 +169,9 @@ class Plex:
         self._noter(f"ordre posé dans la collection « {titre} » ({len(ordre)} éléments)")
         return True
 
+    def affiches_cle(self, cle: str) -> list[dict]:
+        return self._get(f"/library/metadata/{cle}/posters").get("Metadata") or []
+
     def collection_illustree(self, cle: str) -> bool:
         """Vrai si la collection a déjà une affiche envoyée (la nôtre ou une posée à la main)."""
         affiches = self._get(f"/library/metadata/{cle}/posters").get("Metadata") or []

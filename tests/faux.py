@@ -71,6 +71,18 @@ class FauxStash:
         if "findScene(" in texte:
             s = next((s for s in self.scenes if s["id"] == var["id"]), None)
             return httpx.Response(200, json={"data": {"findScene": s}})
+        if "CapturesStudio" in texte:
+            ids = set(var.get("id") or [])
+            sc = [{"paths": s["paths"]} for s in self.scenes if (s.get("studio") or {}).get("id") in ids][:6]
+            return httpx.Response(200, json={"data": {"findScenes": {"scenes": sc}}})
+        if "SitesDuReseau" in texte:
+            ids = set(var.get("id") or [])
+            studios = {}
+            for s in self.scenes:
+                st = s.get("studio") or {}
+                if (st.get("parent_studio") or {}).get("id") in ids:
+                    studios[st["id"]] = {"image_path": st.get("image_path") or f"http://stash.test/studio/{st['id']}/image"}
+            return httpx.Response(200, json={"data": {"findStudios": {"studios": list(studios.values())}}})
         if "scrapeGroupURL" in texte:
             nom = self.iafd.get(var.get("u"), "invalid or outdated page")
             return httpx.Response(200, json={"data": {"scrapeGroupURL": {"name": nom}}})

@@ -105,3 +105,29 @@ def test_couverture_en_hauteur_sans_logo():
     couverture = _image((20, 120, 200), (600, 900))
     a = Image.open(io.BytesIO(affiche(couverture, _logo((250, 40, 40, 255)), _logo((40, 250, 40, 255)))))
     assert a.getpixel((LARGEUR // 2, 230))[2] > 150   # toujours la couverture bleue, pas de logo par-dessus
+
+
+def test_pochettes_site_et_reseau():
+    from app.affiche import VERSION, pochette_reseau, pochette_site, version_affiche
+    site = Image.open(io.BytesIO(pochette_site([_image((200, 50, 50)), _image((50, 50, 200))],
+                                               _logo((250, 250, 250, 255)), "Site")))
+    assert site.size == (LARGEUR, HAUTEUR)
+    assert sum(site.getpixel((LARGEUR // 2, HAUTEUR // 2))) > 600          # logo clair bien visible au centre
+    reseau = pochette_reseau([_logo((250, 40, 40, 255)), _logo((40, 250, 40, 255))], _logo((10, 10, 10, 255)), "Réseau")
+    assert Image.open(io.BytesIO(reseau)).size == (LARGEUR, HAUTEUR)
+    assert version_affiche(reseau) == VERSION
+    assert pochette_site([], None, "Studio Sans Rien")                      # ni capture ni logo : le nom écrit
+
+
+def test_pochettes_studio_posees_sur_les_collections():
+    from tests.conftest import fabriquer
+    from tests.faux import FauxPlex, FauxStash, scene
+    plex = FauxPlex({"101": "1"})
+    app, c = fabriquer(FauxStash([scene("1", "a.mp4")]), plex, films=False)
+    app.state.plex.construire_index()
+    c.get("/library/metadata/stash-1")
+    for _ in range(4):
+        app.state.travaux.traiter_dus(float("inf"))
+    for titre in ("Site: Site Test", "Studio: Réseau Test"):
+        cle = plex.collections[titre]
+        assert [a["selected"] for a in plex.affiches[cle]] == [True], titre
