@@ -1,5 +1,12 @@
 # Changements
 
+## Plugin Bobine 0.4.0 — 05/12/2026
+- Demande de Julien : pour les films entiers du dossier `movies/`, retrouver par GEVI les scènes au **titre sans rapport** avec le film (« Untel Impales Untel » dans « Titre du film »). Choix :
+  - **GEVI peut créer** : chaque scène liée à une page d'épisode GEVI rejoint le film de cet épisode, à son numéro de scène ; proposition **sûre seulement avec le film entier**, sinon « pas sûre » ;
+  - **recherche GEVI** du titre d'un film entier qu'aucune proposition ne contient (titre identique, précision finale entre parenthèses ignorée ; plusieurs films du même titre : aucun) ; sur la page du film, scènes retrouvées par l'adresse de leur épisode, sinon par les **noms des acteurs** (au moins 2 noms communs, même studio que le film entier, un seul candidat) ; ces dernières ne sont **jamais sûres** ;
+  - acteurs lus sur la page du film, scène par scène (« Untel (sc) » = « Untel ») ; scènes lues avec leurs performers.
+- Résumé : « GEVI » et « acteurs » par indice, scènes rangées par GEVI, films entiers seuls / trouvés sur GEVI / scènes retrouvées par adresse ou par acteurs, exemples.
+
 ## Plugin Bobine 0.3.1 — 05/12/2026
 - GEVI : la mesure 0.3.0 lisait 802 pages d'épisode sans reconnaître aucun film (le lien est écrit entre apostrophes, `href='/video/N'`, sous « Found in this movie: »). D'après deux vraies pages envoyées par Julien (épisode et film) :
   - le numéro du film est lu sur la page de l'épisode, puis la **page du film** (une fois par film) donne son titre et le **numéro de scène** de chaque épisode (« Scene N: » suivi du lien de l'épisode) ;

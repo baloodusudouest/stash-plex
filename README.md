@@ -58,10 +58,10 @@ Ne publiez pas le port vers Internet.
 PlexSync n'écrit rien dans Stash : il prévient seulement stash-plex, qui retrouve l'élément dans Plex et demande sa relecture.
 
 ### 4. Stash (Bobine, facultatif)
-Plugin de la même source : propose de ranger en **Groupes** les scènes d'un même film (« Titre Part N », « Episode N » ou « Scene N » d'un même studio, fiche IAFD), avec le film entier du dossier `movies/` en position 0.
+Plugin de la même source : propose de ranger en **Groupes** les scènes d'un même film (« Titre Part N », « Episode N » ou « Scene N » d'un même studio, pages GEVI, fiche IAFD), avec le film entier du dossier `movies/` en position 0.
 
 Réglages › Tâches › *Plugin Tasks* :
-- **Bobine : calculer (à blanc)** : rien n'est écrit dans Stash ; résumé (films par indice, mesure GEVI lue sur les pages d'épisode, 30 exemples, temps) dans le journal de Stash, détail dans `propositions.json` (dossier du plugin).
+- **Bobine : calculer (à blanc)** : rien n'est écrit dans Stash ; résumé (films par indice, scènes rangées par GEVI, films entiers retrouvés par la recherche GEVI, 30 exemples, temps) dans le journal de Stash, détail dans `propositions.json` (dossier du plugin).
 - **Bobine : créer le film de l'essai** : crée le groupe du film écrit dans le réglage *Film à créer (essai)* (titre, ou clé `studio|titre` si deux studios ont le même titre), ou complète le groupe existant. Seulement si *Autoriser les écritures* est coché ; sauvegarde de la base de Stash avant la première écriture de chaque calcul ; les groupes déjà posés sur une scène sont gardés.
 - **Bobine : annuler la dernière création** : supprime le dernier groupe créé par Bobine (ou retire les scènes qu'il a ajoutées à un groupe existant), seulement si personne n'y a touché depuis.
 

@@ -1,4 +1,4 @@
-"""Bobine 0.3.1 : règles de titre, propositions, mesures, écritures et garde-fous. Sans réseau.
+"""Bobine 0.4.0 : règles de titre, propositions, mesures, écritures et garde-fous. Sans réseau.
 
 Titres, studios et identifiants inventés (dépôt public)."""
 
@@ -20,9 +20,10 @@ STUDIO_A = {"id": "1", "name": "Studio Alpha"}
 STUDIO_B = {"id": "2", "name": "Studio Beta"}
 
 
-def scene(id_, titre, studio=STUDIO_A, chemin=None, duree=1200, urls=(), groupes=(), date="2020-01-01"):
+def scene(id_, titre, studio=STUDIO_A, chemin=None, duree=1200, urls=(), groupes=(), date="2020-01-01", acteurs=()):
     return {
         "id": str(id_), "title": titre, "date": date, "studio": studio, "urls": list(urls),
+        "performers": [{"name": a} for a in acteurs],
         "files": [{"path": chemin or f"/data/scenes/{id_}.mp4", "duration": duree}],
         "groups": [{"group": g, "scene_index": None} for g in groupes],
     }
@@ -211,7 +212,7 @@ PAGE_EPISODE = """<title>Film Inventé: Episode 1: Gay Erotic Video Index</title
 <div class="whitespace-nowrap"><a href='/video/1234'>Film Inventé</a></div>"""
 
 PAGE_FILM = """<title>Film Inventé: Gay Erotic Video Index</title><h1>Film Inventé</h1>
-<div><span class="text-yellow-200"> Scene 1:</span> 8/23/2024</div><a href='performer/9'>Untel</a>
+<div><span class="text-yellow-200"> Scene 1:</span> 8/23/2024</div><a href='performer/9' class='pr-1'><span class='whitespace-nowrap'>Untel</span></a>At, <a href='performer/8' class='pr-1'><span class='whitespace-nowrap'>Autre Nom</span></a>Ab
 <a href='episode/1'><img src='images/Episodes/episode1.jpg'/></a>
 <div><span class="text-yellow-200"> Scene 2:</span> 8/30/2024</div><a href='episode/2'><img/></a>
 <div><span class="text-yellow-200"> Scene 3:</span> 9/13/2024</div><a href='episode/4'><img/></a>"""
@@ -220,7 +221,8 @@ PAGE_FILM = """<title>Film Inventé: Gay Erotic Video Index</title><h1>Film Inve
 def test_film_d_episode_et_fiche_film():
     assert bobine.film_d_episode(PAGE_EPISODE) == "1234"
     assert bobine.film_d_episode("<p>Aucun film</p>") == ""
-    assert bobine.fiche_film(PAGE_FILM) == {"titre": "Film Inventé", "scenes": {"1": 1, "2": 2, "4": 3}}
+    assert bobine.fiche_film(PAGE_FILM) == {"titre": "Film Inventé", "scenes": {"1": 1, "2": 2, "4": 3},
+                                            "acteurs": {"1": ["Untel", "Autre Nom"], "2": [], "3": []}}
 
 
 def faux_gevi(pages):
@@ -255,22 +257,81 @@ def test_page_sans_film_gardee(tmp_path, monkeypatch):
     assert "episode/7" in (tmp_path / "ex.html").read_text()
 
 
-def test_mesurer_gevi(tmp_path, monkeypatch):
+def test_lire_gevi(tmp_path, monkeypatch):
     monkeypatch.setattr(bobine.time, "sleep", lambda s: None)
     monkeypatch.setattr(bobine, "FICHIER_EXEMPLE_GEVI", str(tmp_path / "ex.html"))
     e = "https://www.gayeroticvideoindex.com/episode/"
     sc = [scene(1, "A", urls=[e + "1"]), scene(2, "B", urls=[e + "2"]), scene(3, "C", urls=[e + "3"]),
-          scene(4, "Voyage Part 1", urls=[e + "5"]), scene(5, "Voyage Part 2", urls=[e + "6"]),
           scene(6, "D", urls=["https://www.gayeroticvideoindex.com/video/77"])]
-    autre_ep = PAGE_EPISODE.replace("1234", "55")
-    autre_film = PAGE_FILM.replace("episode/1'", "episode/5'").replace("episode/2'", "episode/6'")
-    lire = faux_gevi({"episode/1": PAGE_EPISODE, "episode/2": PAGE_EPISODE, "episode/5": autre_ep,
-                      "episode/6": autre_ep, "video/1234": PAGE_FILM, "video/55": autre_film})
-    props = bobine.calculer(sc, [], {})
-    m = bobine.mesurer_gevi(sc, props, bobine.Cache(str(tmp_path / "c.json")), lire)
-    assert (m["episodes"], m["erreurs"], m["avec_film"], m["avec_numero"], m["films_2_scenes_ou_plus"]) == (5, 1, 4, 4, 2)
-    assert (m["films_avec_scenes_nouvelles"], m["scenes_nouvelles"]) == (1, 2)
-    assert m["exemples"][0]["film"] == "Film Inventé" and m["exemples"][0]["scenes"] == ["1:A", "2:B"]
+    lire = faux_gevi({"episode/1": PAGE_EPISODE, "episode/2": PAGE_EPISODE, "video/1234": PAGE_FILM})
+    corr, stats = bobine.lire_gevi(sc, bobine.Cache(str(tmp_path / "c.json")), lire)
+    assert corr == {"1": {"titre": "Film Inventé", "numero": 1, "video": "1234", "indice": "gevi"},
+                    "2": {"titre": "Film Inventé", "numero": 2, "video": "1234", "indice": "gevi"}}
+    assert stats["episodes"] == 3 and stats["etat"]["erreurs"] == 1
+
+
+def test_gevi_titres_sans_rapport_avec_film_entier():
+    sc = [scene(1, "Untel Prend Autre"), scene(2, "Deux Garçons au Bord de l'Eau"), entier(9, "Démolis-moi !", STUDIO_A)]
+    g = {"1": {"titre": "Démolis-moi!", "numero": 2, "indice": "gevi"},
+         "2": {"titre": "Démolis-moi!", "numero": 1, "indice": "gevi"}}
+    p = bobine.calculer(sc, [], {}, g)
+    assert len(p) == 1 and p[0]["sure"] and p[0]["film_entier"]["id"] == "9"
+    assert [(s["id"], s["position"]) for s in p[0]["scenes"]] == [("9", 0), ("2", 1), ("1", 2)]
+
+
+def test_gevi_sans_film_entier_pas_sur():
+    g = {"1": {"titre": "Film", "numero": 1, "indice": "gevi"}, "2": {"titre": "Film", "numero": 2, "indice": "gevi"}}
+    p = bobine.calculer([scene(1, "A"), scene(2, "B")], [], {}, g)
+    assert len(p) == 1 and not p[0]["sure"]
+
+
+def test_gevi_acteurs_jamais_sur():
+    g = {"1": {"titre": "Film", "numero": 1, "indice": "gevi"},
+         "2": {"titre": "Film", "numero": 2, "indice": "gevi_acteurs"}}
+    p = bobine.calculer([scene(1, "A"), scene(2, "B"), entier(9, "Film", STUDIO_A)], [], {}, g)
+    assert not p[0]["sure"]
+
+
+PAGE_RECHERCHE = """<div><a href='video/400'>Démolis-moi! 2</a></div><a href='video/501'><b>Démolis-moi! (Studio Inventé)</b></a>"""
+
+PAGE_FILM_2 = """<title>Démolis-moi!: Gay Erotic Video Index</title>
+<span> Scene 1:</span><a href='performer/1'><span>Ana Uno</span></a>Ab, <a href='performer/2'><span>Beto Dos</span></a>At
+<a href='episode/70'><img/></a>
+<span> Scene 2:</span><a href='performer/3'><span>Ciro Tres (sc)</span></a>Ab, <a href='performer/4'><span>Dani Cuatro</span></a>At
+<span> Scene 3:</span><a href='performer/5'><span>Eli Cinco</span></a>, <a href='performer/6'><span>Fabio Seis</span></a>"""
+
+
+def test_recherche_ambigue(tmp_path, monkeypatch):
+    monkeypatch.setattr(bobine.time, "sleep", lambda s: None)
+    monkeypatch.setattr(bobine, "FICHIER_EXEMPLE_GEVI", str(tmp_path / "ex.html"))
+    page = "<a href='video/1'>Film</a><a href='video/2'>Film (2010)</a>"
+    assert bobine.recherche_gevi(bobine.Cache(str(tmp_path / "c.json")), "Film", {"appels": 0, "erreurs": 0},
+                                 lambda u: page) is None
+
+
+def test_chercher_films_entiers(tmp_path, monkeypatch):
+    monkeypatch.setattr(bobine.time, "sleep", lambda s: None)
+    monkeypatch.setattr(bobine, "FICHIER_EXEMPLE_GEVI", str(tmp_path / "ex.html"))
+    e = "https://www.gayeroticvideoindex.com/episode/"
+    sc = [entier(9, "Démolis-moi!", STUDIO_A),
+          scene(1, "Ana et Beto", urls=[e + "70"]),                                     # par adresse
+          scene(2, "Titre sans rapport", acteurs=["Ciro Tres", "Dani Cuatro", "X"]),    # par acteurs
+          scene(3, "Autre studio", STUDIO_B, acteurs=["Ciro Tres", "Dani Cuatro"]),     # autre studio : ignorée
+          scene(4, "Ambigu 1", acteurs=["Eli Cinco", "Fabio Seis"]),                   # deux candidats : aucun
+          scene(5, "Ambigu 2", acteurs=["Eli Cinco", "Fabio Seis"])]
+    pages = {"search": PAGE_RECHERCHE, "video/501": PAGE_FILM_2}
+
+    def lire(url):
+        cle = url.replace("https://gayeroticvideoindex.com/", "")
+        return pages["search" if cle.startswith("search") else cle]
+    corr = {}
+    r = bobine.chercher_films_entiers(sc, [], corr, bobine.Cache(str(tmp_path / "c.json")),
+                                      {"appels": 0, "erreurs": 0}, lire)
+    assert (r["films_entiers_seuls"], r["trouves_sur_gevi"], r["par_adresse"], r["par_acteurs"]) == (1, 1, 1, 1)
+    assert corr == {"1": {"titre": "Démolis-moi!", "numero": 1, "video": "501", "indice": "gevi"},
+                    "2": {"titre": "Démolis-moi!", "numero": 2, "video": "501", "indice": "gevi_acteurs"}}
+    p = bobine.calculer(sc, [], {}, corr)
+    assert len(p) == 1 and [s["id"] for s in p[0]["scenes"]] == ["9", "1", "2"] and not p[0]["sure"]
 
 
 # --- faux Stash ---------------------------------------------------------------------------------------------

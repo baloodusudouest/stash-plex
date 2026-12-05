@@ -1,6 +1,6 @@
 """Bobine : propose de ranger en Groupes de Stash les scènes d'un même film.
 
-Version 0.3.0 (étape 2) :
+Version 0.4.0 (étape 2) :
   - tâche « calculer (à blanc) » : lit Stash, écrit `propositions.json` et un résumé dans le journal, sans rien
     écrire dans Stash ;
   - tâche « créer le film de l'essai » : crée UN groupe (ou complète un groupe existant) pour le film dont le titre
@@ -13,7 +13,9 @@ Indices :
   - fiche IAFD (titre du film par le scraper IAFD de Stash) ............. peut créer
   - film entier du dossier « movies/ », même titre, position 0 ........... complète une proposition (et réunit
     les studios quand il est partagé)
-  - GEVI (lien vers le film lu sur la page de l'épisode) .................. mesure seulement
+  - GEVI : film de l'épisode et numéro de scène (pages GEVI) ............. peut créer ; sûr seulement avec le
+    film entier (scènes au titre sans rapport, ex. « Untel Impales Untel » dans « Titre du film »)
+  - GEVI par recherche du titre d'un film entier, scènes retrouvées par les noms des acteurs ... jamais sûr
 
 Garde-fous des écritures : réglage « Autoriser les écritures » faux par défaut ; sauvegarde de la base de Stash
 (backupDatabase) avant la première écriture de chaque calcul ; revérification anti-doublon juste avant la création ;
@@ -34,10 +36,11 @@ import sys
 import time
 import unicodedata
 import urllib.error
+import urllib.parse
 import urllib.request
 from datetime import datetime, timezone
 
-VERSION = "0.3.1"
+VERSION = "0.4.0"
 ID_PLUGIN = "Bobine"
 DOSSIER = os.path.dirname(os.path.abspath(__file__))
 FICHIER_PROPOSITIONS = os.path.join(DOSSIER, "propositions.json")
@@ -273,7 +276,7 @@ REQ_REGLAGES = "query R($p: [ID!]) { configuration { plugins(include: $p) } }"
 REQ_SCENES = (
     "query Scenes($p: Int!, $n: Int!) { findScenes(filter: {page: $p, per_page: $n, sort: \"id\", direction: ASC})"
     " { count scenes { id title date studio { id name } urls files { path duration }"
-    " groups { group { id name } scene_index } } } }"
+    " groups { group { id name } scene_index } performers { name } } } }"
 )
 REQ_GROUPES = "query { findGroups(filter: {per_page: -1}) { groups { id name studio { id } } } }"
 REQ_GROUPE_URL = "query GroupeURL($u: String!) { scrapeGroupURL(url: $u) { name } }"
@@ -362,8 +365,10 @@ def marquer_doublons(liste: list[dict]) -> None:
         vus.setdefault(cle, sc)
 
 
-def calculer(scenes: list[dict], groupes: list[dict], titres_iafd: dict[str, str]) -> list[dict]:
-    """Propositions à partir des scènes, des groupes existants et des titres IAFD déjà lus (id de scène → titre)."""
+def calculer(scenes: list[dict], groupes: list[dict], titres_iafd: dict[str, str],
+             gevi: dict[str, dict] | None = None) -> list[dict]:
+    """Propositions à partir des scènes, des groupes existants, des titres IAFD déjà lus (id de scène → titre) et des
+    films GEVI (id de scène → {titre, numero, indice « gevi » ou « gevi_acteurs »})."""
     films_entiers: dict[str, dict] = {}
     for s in scenes:
         if est_film_entier(s) and normaliser(s.get("title")):
@@ -390,6 +395,12 @@ def calculer(scenes: list[dict], groupes: list[dict], titres_iafd: dict[str, str
             p = paquet(s["studio"], bs[0])
             p["scenes"][str(s["id"])] = resume_scene(s, "scene", bs[1])
             p["indices"].add("scene")
+            continue
+        g = (gevi or {}).get(str(s["id"]))
+        if g and normaliser(g.get("titre")):
+            p = paquet(s["studio"], g["titre"])
+            p["scenes"][str(s["id"])] = resume_scene(s, g["indice"], g.get("numero"))
+            p["indices"].add(g["indice"])
             continue
         film = titres_iafd.get(str(s["id"]))
         if film and normaliser(film) and normaliser(film) != normaliser(s.get("title")):
@@ -452,6 +463,10 @@ def calculer(scenes: list[dict], groupes: list[dict], titres_iafd: dict[str, str
             mode = "completer"
         # « Episode » : sûr quand le film entier du même titre existe (choix du 05/12/2026).
         serie = any(sc["serie"] for sc in liste) and not entier
+        # GEVI : sûr seulement avec le film entier ; retrouvé par les acteurs : jamais sûr (choix du 05/12/2026).
+        gevi_seul = (not entier and bool(p["indices"] & {"gevi", "gevi_acteurs"})
+                     and not p["indices"] & {"part", "scene", "iafd"})
+        douteux = gevi_seul or "gevi_acteurs" in p["indices"]
         propositions.append({
             "cle": f"{studio_id}|{cle_titre}",
             "titre": entier.get("title").strip() if entier else p["titre"],
@@ -459,7 +474,7 @@ def calculer(scenes: list[dict], groupes: list[dict], titres_iafd: dict[str, str
             "mode": mode,
             "groupe_existant": {"id": str(existant["id"]), "name": existant["name"]} if existant else None,
             "indices": sorted(p["indices"]),
-            "sure": not serie and not any(sc["doublon"] for sc in liste),
+            "sure": not serie and not douteux and not any(sc["doublon"] for sc in liste),
             "film_entier": {"id": str(entier["id"]), "titre": entier.get("title") or ""} if entier else None,
             "adresse_iafd": next((adresse(s, MOTIF_IAFD) for s in scenes if str(s["id"]) in p["scenes"]
                                   and p["scenes"][str(s["id"])]["indice"] == "iafd" and adresse(s, MOTIF_IAFD)),
@@ -474,15 +489,21 @@ GEVI = "https://gayeroticvideoindex.com/"
 MOTIF_LIEN_FILM_GEVI = re.compile(r"""href=['"](?:https?://(?:www\.)?gayeroticvideoindex\.com)?/?video/(\d+)['"]""", re.I)
 MOTIF_TITRE_GEVI = re.compile(r"<title>\s*(.*?)\s*:\s*Gay Erotic Video Index\s*</title>", re.I | re.S)
 MOTIF_SCENE_OU_EPISODE_GEVI = re.compile(
-    r"""Scene\s+(?P<num>\d+)\s*:|href=['"](?:https?://(?:www\.)?gayeroticvideoindex\.com)?/?episode/(?P<ep>\d+)['"]""",
+    r"""Scene\s+(?P<num>\d+)\s*:"""
+    r"""|href=['"](?:https?://(?:www\.)?gayeroticvideoindex\.com)?/?episode/(?P<ep>\d+)['"]"""
+    r"""|href=['"](?:https?://(?:www\.)?gayeroticvideoindex\.com)?/?performer/\d+['"][^>]*>\s*(?:<span[^>]*>)?"""
+    r"""(?P<acteur>[^<]{2,80})<""", re.I)
+MOTIF_RESULTAT_GEVI = re.compile(
+    r"""href=['"](?:https?://(?:www\.)?gayeroticvideoindex\.com)?/?video/(\d+)['"][^>]*>\s*(?:<[^>]+>\s*)*([^<]{2,200})<""",
     re.I)
 FICHIER_EXEMPLE_GEVI = os.path.join(DOSSIER, "gevi-exemple.html")
 
 
-def page_gevi(url: str, delai: int = 20) -> str:
+def page_gevi(url: str, delai: int = 20, donnees: dict | None = None) -> str:
     """Page GEVI lue directement (aucun scraper de Stash ne lit le film d'un épisode). Le contenu est dans la page ;
     l'avertissement « 18 ans » ne fait que le masquer à l'affichage."""
-    req = urllib.request.Request(url, headers={"User-Agent": UA_NAVIGATEUR, "Accept": "text/html"})
+    corps = urllib.parse.urlencode(donnees).encode() if donnees else None
+    req = urllib.request.Request(url, data=corps, headers={"User-Agent": UA_NAVIGATEUR, "Accept": "text/html"})
     with urllib.request.urlopen(req, timeout=delai) as r:
         return r.read(2_000_000).decode("utf-8", "replace")
 
@@ -519,16 +540,44 @@ def film_d_episode(html: str) -> str:
 
 
 def fiche_film(html: str) -> dict | str:
-    """Titre du film et numéro de scène de chaque épisode, lus sur la page du film."""
+    """Titre du film, numéro de scène de chaque épisode et acteurs de chaque scène, lus sur la page du film."""
     m = MOTIF_TITRE_GEVI.search(html)
     titre = " ".join(m.group(1).split()) if m else ""
-    scenes, numero = {}, None
+    scenes, acteurs, numero = {}, {}, None
     for x in MOTIF_SCENE_OU_EPISODE_GEVI.finditer(html):
         if x.group("num"):
             numero = int(x.group("num"))
+            acteurs.setdefault(str(numero), [])
         elif x.group("ep") and numero is not None and x.group("ep") not in scenes:
             scenes[x.group("ep")] = numero
-    return {"titre": titre, "scenes": scenes} if titre else ""
+        elif x.group("acteur") and numero is not None:
+            nom = " ".join(x.group("acteur").split())
+            if nom not in acteurs[str(numero)]:
+                acteurs[str(numero)].append(nom)
+    return {"titre": titre, "scenes": scenes, "acteurs": acteurs} if titre else ""
+
+
+def fiche_gevi(cache: Cache, video: str, etat: dict, lire=None) -> dict | None:
+    return lire_page(cache, f"gevi-film3:{video}", f"{GEVI}video/{video}", etat, fiche_film, lire)
+
+
+def recherche_gevi(cache: Cache, titre: str, etat: dict, lire=None) -> str | None:
+    """Numéro du film GEVI dont le titre est exactement celui du film entier (recherche « movie titles »)."""
+    requete = " ".join(re.sub(r"[^\w]+", " ", MOTIF_ANNEE.sub(" ", titre)).split())
+    if len(requete) < 3:
+        return None
+    voulu = normaliser(titre)
+
+    def analyser(html: str) -> str:
+        # Titre identique (une précision finale entre parenthèses, studio ou année, est ignorée) ; plusieurs films
+        # différents du même titre : trop douteux, aucun.
+        trouves = {video for video, nom in MOTIF_RESULTAT_GEVI.findall(html)
+                   if normaliser(re.sub(r"\([^)]*\)\s*$", "", nom)) == voulu}
+        return trouves.pop() if len(trouves) == 1 else ""
+    lecteur = (lambda u: (lire or page_gevi)(u)) if lire else (
+        lambda u: page_gevi(u, donnees={"type": "t", "where": "b", "query": requete}))
+    return lire_page(cache, f"gevi-recherche:{voulu}", f"{GEVI}search?t={urllib.parse.quote(requete)}",
+                     etat, analyser, lecteur)
 
 
 def film_gevi(cache: Cache, url: str, etat: dict, lire=None) -> dict | None:
@@ -537,47 +586,86 @@ def film_gevi(cache: Cache, url: str, etat: dict, lire=None) -> dict | None:
     video = lire_page(cache, f"gevi-ep2:{url}", url, etat, film_d_episode, lire)
     if not video:
         return None
-    fiche = lire_page(cache, f"gevi-film2:{video}", f"{GEVI}video/{video}", etat, fiche_film, lire)
+    fiche = fiche_gevi(cache, video, etat, lire)
     if not fiche:
         return None
     return {"adresse": f"{GEVI}video/{video}", "titre": fiche["titre"],
             "numero": fiche["scenes"].get(episode) if episode else None}
 
 
-def mesurer_gevi(scenes: list[dict], propositions: list[dict], cache: Cache, lire=None) -> dict:
-    """GEVI, mesure seulement : pour chaque scène liée à une page d'épisode, le film indiqué sur la page ; films
-    qui réunissent au moins 2 scènes de la bibliothèque, et scènes que les autres indices n'ont pas trouvées."""
-    deja = {sc["id"] for p in propositions for sc in p["scenes"]}
+def noms(scene: dict) -> set[str]:
+    return {normaliser(p.get("name")) for p in scene.get("performers") or [] if normaliser(p.get("name"))}
+
+
+def lire_gevi(scenes: list[dict], cache: Cache, lire=None) -> tuple[dict, dict]:
+    """Film GEVI de chaque scène liée à une page d'épisode : {id de scène: {titre, numero, video, indice}}."""
     etat = {"appels": 0, "erreurs": 0}
-    films: dict[str, dict] = {}
+    correspondances: dict[str, dict] = {}
     episodes = [s for s in scenes if (adresse(s, MOTIF_GEVI) or "").split("/")[3:4] == ["episode"]]
     for i, s in enumerate(episodes):
         f = film_gevi(cache, adresse(s, MOTIF_GEVI).split("#")[0], etat, lire)
         if f:
-            films.setdefault(f["adresse"], {"titre": f["titre"], "scenes": []})["scenes"].append((f["numero"], s))
-        progression(0.85 + 0.12 * (i + 1) / max(1, len(episodes)))
+            correspondances[str(s["id"])] = {"titre": f["titre"], "numero": f["numero"],
+                                             "video": f["adresse"].rsplit("/", 1)[1], "indice": "gevi"}
+        progression(0.8 + 0.1 * (i + 1) / max(1, len(episodes)))
         if i % 50 == 49:
             cache.enregistrer()
-    plusieurs = {u: f for u, f in films.items() if len(f["scenes"]) >= 2}
-    nouveaux = {u: f for u, f in plusieurs.items() if any(str(s["id"]) not in deja for _, s in f["scenes"])}
-    return {
-        "episodes": len(episodes),
-        "episodes_lus": etat["appels"],
-        "erreurs": etat["erreurs"],
-        "derniere_erreur": etat.get("derniere_erreur"),
-        "avec_film": sum(len(f["scenes"]) for f in films.values()),
-        "films": len(films),
-        "films_2_scenes_ou_plus": len(plusieurs),
-        "films_avec_scenes_nouvelles": len(nouveaux),
-        "scenes_nouvelles": sum(1 for f in nouveaux.values() for _, s in f["scenes"] if str(s["id"]) not in deja),
-        "avec_numero": sum(1 for f in films.values() for n, _ in f["scenes"] if n is not None),
-        "exemple_page_sans_film": etat.get("exemple_garde"),
-        "exemples": [{"film": f["titre"],
-                      "scenes": [f"{n if n is not None else '?'}:{s.get('title')}" for n, s in sorted(
-                          f["scenes"], key=lambda x: (x[0] is None, x[0] or 0))][:8],
-                      "nouvelles": [s.get("title") for _, s in f["scenes"] if str(s["id"]) not in deja][:8]}
-                     for f in list(nouveaux.values())[:15]],
-    }
+    return correspondances, {"episodes": len(episodes), "avec_film": len(correspondances), "etat": etat}
+
+
+def chercher_films_entiers(scenes: list[dict], propositions: list[dict], correspondances: dict, cache: Cache,
+                           etat: dict, lire=None) -> dict:
+    """Films entiers qu'aucune proposition ne contient : recherche du titre sur GEVI, page du film, puis scènes de la
+    bibliothèque retrouvées par l'adresse de leur épisode, sinon par les noms des acteurs (même studio)."""
+    pris = {sc["id"] for p in propositions for sc in p["scenes"]} | set(correspondances)
+    par_episode = {}
+    for s in scenes:
+        u = adresse(s, MOTIF_GEVI) or ""
+        m = re.search(r"/episode/(\d+)", u)
+        if m:
+            par_episode[m.group(1)] = s
+    seuls = [s for s in scenes if est_film_entier(s) and str(s["id"]) not in pris]
+    res = {"films_entiers_seuls": len(seuls), "trouves_sur_gevi": 0, "par_adresse": 0, "par_acteurs": 0,
+           "exemples": []}
+    for i, entier in enumerate(seuls):
+        video = recherche_gevi(cache, entier.get("title") or "", etat, lire)
+        fiche = fiche_gevi(cache, video, etat, lire) if video else None
+        progression(0.9 + 0.08 * (i + 1) / max(1, len(seuls)))
+        if not fiche:
+            continue
+        res["trouves_sur_gevi"] += 1
+        studio = str((entier.get("studio") or {}).get("id") or "")
+        trouvees = []
+        numeros_vus = set()
+        for episode, numero in fiche["scenes"].items():
+            s = par_episode.get(episode)
+            if s and str(s["id"]) not in pris and not est_film_entier(s):
+                correspondances[str(s["id"])] = {"titre": fiche["titre"], "numero": numero, "video": video,
+                                                 "indice": "gevi"}
+                pris.add(str(s["id"]))
+                numeros_vus.add(numero)
+                trouvees.append(f"{numero}:{s.get('title')}")
+                res["par_adresse"] += 1
+        for numero_txt, acteurs in fiche.get("acteurs", {}).items():
+            numero = int(numero_txt)
+            # « Untel (sc) » sur GEVI = « Untel » dans Stash : la précision entre parenthèses est ignorée.
+            voulus = {normaliser(re.sub(r"\([^)]*\)", " ", a)) for a in acteurs} - {""}
+            if numero in numeros_vus or not voulus:
+                continue
+            besoin = min(2, len(voulus))
+            candidats = [s for s in scenes if str(s["id"]) not in pris and not est_film_entier(s)
+                         and (not studio or str((s.get("studio") or {}).get("id") or "") == studio)
+                         and len(noms(s) & voulus) >= besoin]
+            if len(candidats) == 1:                       # plusieurs candidats : trop douteux, on n'en prend aucun
+                s = candidats[0]
+                correspondances[str(s["id"])] = {"titre": fiche["titre"], "numero": numero, "video": video,
+                                                 "indice": "gevi_acteurs"}
+                pris.add(str(s["id"]))
+                trouvees.append(f"{numero}:{s.get('title')} (acteurs)")
+                res["par_acteurs"] += 1
+        if trouvees and len(res["exemples"]) < 15:
+            res["exemples"].append({"film": fiche["titre"], "scenes": trouvees[:8]})
+    return res
 
 
 # ---------------------------------------------------------------------------------------------------------
@@ -613,9 +701,16 @@ def tache_calculer(stash: Connexion, cache: Cache | None = None) -> dict:
     if etat_iafd["erreurs"]:
         injoignables.append(f"IAFD ({etat_iafd['erreurs']} erreurs)")
 
-    propositions = calculer(scenes, groupes, titres_iafd)
-    progression(0.85)
-    gevi = mesurer_gevi(scenes, propositions, cache)
+    correspondances, gevi = lire_gevi(scenes, cache)
+    propositions = calculer(scenes, groupes, titres_iafd, correspondances)
+    gevi["recherche"] = chercher_films_entiers(scenes, propositions, correspondances, cache, gevi["etat"])
+    propositions = calculer(scenes, groupes, titres_iafd, correspondances)
+    etat_gevi = gevi.pop("etat")
+    gevi.update({"pages_lues": etat_gevi["appels"], "erreurs": etat_gevi["erreurs"],
+                 "derniere_erreur": etat_gevi.get("derniere_erreur"),
+                 "exemple_page_sans_film": etat_gevi.get("exemple_garde"),
+                 "scenes_titre_sans_rapport": sum(1 for p in propositions for sc in p["scenes"]
+                                                  if sc["indice"] in ("gevi", "gevi_acteurs"))})
     if gevi["erreurs"]:
         injoignables.append(f"GEVI ({gevi['erreurs']} erreurs, {gevi['derniere_erreur']})")
     cache.enregistrer()
@@ -638,12 +733,14 @@ def tache_calculer(stash: Connexion, cache: Cache | None = None) -> dict:
             "part": sum(1 for p in propositions if "part" in p["indices"]),
             "scene": sum(1 for p in propositions if "scene" in p["indices"]),
             "iafd": sum(1 for p in propositions if "iafd" in p["indices"]),
+            "gevi": sum(1 for p in propositions if "gevi" in p["indices"]),
+            "gevi_acteurs": sum(1 for p in propositions if "gevi_acteurs" in p["indices"]),
             "film_entier": sum(1 for p in propositions if "film_entier" in p["indices"]),
             "studios_reunis": sum(1 for p in propositions if "studios_reunis" in p["indices"]),
             "iafd_scenes_lues": len(a_lire),
             "iafd_appels": etat_iafd["appels"],
         },
-        "mesure_gevi": gevi,
+        "gevi": gevi,
         "sources_injoignables": injoignables,
         "seuil_abandon": SEUIL_ABANDON,
         "sous_le_seuil": films < SEUIL_ABANDON,
@@ -660,20 +757,21 @@ def ecrire_resume(resume: dict, propositions: list[dict]) -> None:
     journal("i", f"Bobine : {resume['propositions']} films proposés en {resume['duree_secondes']} s "
                  f"({resume['nouveaux_groupes']} nouveaux groupes, {resume['groupes_a_completer']} à compléter, "
                  f"{resume['propositions_sures']} sûrs)")
-    journal("i", f"Bobine : par indice — Part N {pi['part']}, Scene N {pi['scene']}, IAFD {pi['iafd']} "
+    journal("i", f"Bobine : par indice — Part N {pi['part']}, Scene N {pi['scene']}, GEVI {pi['gevi']} "
+                 f"(acteurs {pi['gevi_acteurs']}), IAFD {pi['iafd']} "
                  f"({pi['iafd_scenes_lues']} fiches, {pi['iafd_appels']} appels), film entier {pi['film_entier']}, "
                  f"studios réunis {pi['studios_reunis']}")
-    g = resume["mesure_gevi"]
-    journal("i", f"Bobine : mesure GEVI — {g['episodes']} épisodes ({g['episodes_lus']} pages lues, {g['erreurs']} "
-                 f"erreurs), {g['avec_film']} avec un film ({g['avec_numero']} avec leur numéro de scène) ; "
-                 f"{g['films_2_scenes_ou_plus']} films de 2 scènes ou plus, dont {g['films_avec_scenes_nouvelles']} "
-                 f"avec {g['scenes_nouvelles']} scènes pas encore trouvées")
+    g = resume["gevi"]
+    r = g["recherche"]
+    journal("i", f"Bobine : GEVI — {g['episodes']} épisodes, {g['avec_film']} avec leur film ({g['pages_lues']} pages "
+                 f"lues, {g['erreurs']} erreurs) ; {g['scenes_titre_sans_rapport']} scènes rangées par GEVI ; "
+                 f"films entiers sans scène : {r['films_entiers_seuls']}, trouvés sur GEVI {r['trouves_sur_gevi']}, "
+                 f"scènes retrouvées par adresse {r['par_adresse']}, par acteurs {r['par_acteurs']}")
+    for e in r["exemples"][:5]:
+        journal("i", f"Bobine : exemple recherche GEVI — « {e['film']} » : {', '.join(e['scenes'])}")
     if g.get("exemple_page_sans_film"):
         journal("w", f"Bobine : GEVI — page sans film reconnu gardée dans {FICHIER_EXEMPLE_GEVI} "
                      f"({g['exemple_page_sans_film']})")
-    for e in g["exemples"][:5]:
-        journal("i", f"Bobine : exemple GEVI — « {e['film']} » : {', '.join(e['scenes'])} (nouvelles : "
-                     f"{', '.join(e['nouvelles'])})")
     if resume["sources_injoignables"]:
         journal("w", "Bobine : sources injoignables : " + ", ".join(resume["sources_injoignables"]))
     for p in propositions[:NB_EXEMPLES]:
