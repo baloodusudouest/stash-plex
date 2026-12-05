@@ -5,8 +5,9 @@
 ## Plugin Bobine (05/12/2026)
 - Dossier et arbitrages : projet Claude `claude/bobine-dossier.md`, `claude/bobine-conseil.md` ; note du coffre « stash-plex » (section Bobine) et décision « 2026-12-05 — Bobine – groupes de films dans Stash ».
 - 0.1.0 (calcul à blanc) **lancé sur le vrai Stash le 05/12** : 10 158 scènes, 568 films (Part N 561, IAFD 7, film entier 21), 17 min 37 s ; StashDB sans champ de film, ThePornDB 403, GEVI 0/28 par le scraper de scène.
-- 0.2.0 = **étape 2** : corrections d'après la mesure, mesures « Scene N » et GEVI, tâches « créer le film de l'essai » et « annuler ». **Jamais lancée sur le vrai Stash.**
-- À faire par Julien : mettre à jour Bobine, relancer le calcul (mesures Scene N et GEVI), puis un essai de création sur un film de 2 scènes dont une déjà dans un groupe (vérifier que l'ancien groupe reste), compter les appels reçus par stash-plex (hook PlexSync), puis annuler.
+- 0.2.0 = **étape 2** : tâches « créer le film de l'essai » et « annuler » ; **essayées en vrai le 05/12** avec « Film Essai » (sauvegarde, ordre, couverture, ancien groupe gardé, annulation : OK) ; il manquait les scènes « Scene N ».
+- 0.3.0 : « Scene N » peut créer (volume gardé), versions de deux studios gardées toutes les deux, GEVI lu sur la page d'épisode (mesure seulement). **Jamais lancée sur le vrai Stash** ; premier calcul long (~820 pages GEVI à 1 par seconde, environ 15 à 20 min). Le motif du lien de film GEVI (`MOTIF_LIEN_FILM_GEVI`) est écrit sans avoir vu une vraie page d'épisode : regarder les exemples GEVI du journal.
+- À faire par Julien : mettre à jour Bobine, relancer le calcul (exemples GEVI à vérifier), recréer « Film Essai » (7 scènes attendues : film entier, 1, 1, 2, 3, 3, 4), compter les appels reçus par stash-plex (hook PlexSync).
 - Étape 3 (page « Regroupements », lots par studio, refus mémorisés) : après cet essai.
 - Le module « Part N » de `bobine.py` est une copie de `app/fiche.py` : un test vérifie qu'ils donnent les mêmes résultats ; modifier les deux ensemble.
 - `propositions.json`, `cache.json` et `creations.json` vivent dans le dossier du plugin : une mise à jour par la source pourrait les effacer (jamais vérifié) ; sans `creations.json`, l'annulation n'est plus possible (la sauvegarde de Stash reste).

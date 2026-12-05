@@ -1,6 +1,6 @@
 name: Bobine
-description: Propose de ranger en Groupes les scènes d'un même film (« Part N », fiche IAFD), film entier en tête. 0.2.0 = calcul à blanc + création d'un film d'essai et annulation.
-version: 0.2.0
+description: Propose de ranger en Groupes les scènes d'un même film (« Part N », fiche IAFD), film entier en tête. 0.3.0 = calcul à blanc, création d'un film d'essai, annulation.
+version: 0.3.0
 url: https://github.com/baloodusudouest/stash-plex
 exec:
   - python3
@@ -17,7 +17,7 @@ settings:
     type: STRING
 tasks:
   - name: "Bobine : calculer (à blanc)"
-    description: Lit toutes les scènes, cherche les films (Part N, IAFD, film entier du dossier movies ; mesure de « Scene N » et de GEVI), écrit propositions.json et un résumé dans le journal. Aucune écriture dans Stash.
+    description: Lit toutes les scènes, cherche les films (Part N, Scene N, IAFD, film entier du dossier movies ; mesure de GEVI), écrit propositions.json et un résumé dans le journal. Aucune écriture dans Stash.
     defaultArgs:
       mode: calculer
   - name: "Bobine : créer le film de l'essai"

@@ -1,4 +1,4 @@
-"""Bobine 0.2.0 : règles de titre, propositions, mesures, écritures et garde-fous. Sans réseau.
+"""Bobine 0.3.0 : règles de titre, propositions, mesures, écritures et garde-fous. Sans réseau.
 
 Titres, studios et identifiants inventés (dépôt public)."""
 
@@ -61,7 +61,8 @@ def test_normaliser():
 
 
 @pytest.mark.parametrize("titre,attendu", [
-    ("Azur Scene 2", ("Azur", 2)), ("Voyage 1, Scene 5", ("Voyage", 5)),
+    ("Azur Scene 2", ("Azur", 2)), ("Voyage 1, Scene 5", ("Voyage 1", 5)),
+    ("Numéro 5, Scene 2: Un titre", ("Numéro 5", 2)), ("Film: Scene 1: Untel et Untel", ("Film", 1)),
     ("Ana & Beto, Sc. 6-1: Untel", ("Ana & Beto", 6)), ("Scene 3", None), ("Voyage", None)])
 def test_base_scene(titre, attendu):
     assert bobine.base_scene(titre) == attendu
@@ -174,13 +175,67 @@ def test_scene_sans_studio_ignoree():
     assert bobine.calculer([scene(1, "Voyage Part 1", None), scene(2, "Voyage Part 2", None)], [], {}) == []
 
 
-def test_mesure_scene_n():
-    sc = [scene(1, "Azur Scene 2"), scene(2, "Azur Scene 4"), scene(3, "Voyage 1, Scene 5"),
-          entier(9, "Voyage", STUDIO_A), scene(4, "Voyage Part 1"), scene(5, "Voyage Part 2")]
+def test_scene_n_cree():
+    sc = [scene(1, "Azur, Scene 1"), scene(2, "Azur, Scene 2")]
+    p = bobine.calculer(sc, [], {})
+    assert len(p) == 1 and p[0]["indices"] == ["scene"] and [s["position"] for s in p[0]["scenes"]] == [1, 2]
+
+
+def test_scene_n_volume_garde():
+    sc = [scene(1, "Numéro 5, Scene 2: A"), scene(2, "Numéro 23, Scene 6: B"), scene(3, "Numéro 5, Scene 3: C")]
+    p = bobine.calculer(sc, [], {})
+    assert [(x["titre"], len(x["scenes"])) for x in p] == [("Numéro 5", 2)]
+
+
+def test_film_eclate_entre_trois_studios():
+    """Cas réel (titres inventés) : épisodes chez A, « Scene N » chez B et C, film entier chez B."""
+    C = {"id": "3", "name": "Studio Gamma"}
+    sc = [scene(1, "Ordre: Episode 1", STUDIO_A, duree=1595), scene(3, "Ordre: Episode 3", STUDIO_A, duree=2699),
+          scene(4, "Ordre: Episode 4", STUDIO_A, duree=1159), scene(12, "Ordre, Scene 2", STUDIO_B, duree=2000),
+          scene(21, "Ordre: Scene 1: Untel et Untel", C, duree=1600),
+          scene(23, "Ordre, Scene 3", C, duree=2718, urls=["https://www.iafd.com/title.rme/id=o"]),
+          entier(9, "Ordre", STUDIO_B)]
+    p = bobine.calculer(sc, [], {"23": "Ordre"})
+    assert len(p) == 1 and p[0]["studio"]["id"] == "2" and p[0]["sure"]
+    assert {(s["id"], s["position"]) for s in p[0]["scenes"]} == {
+        ("9", 0), ("1", 1), ("21", 1), ("12", 2), ("3", 3), ("23", 3), ("4", 4)}
+    assert not any(s["doublon"] for s in p[0]["scenes"])          # versions de deux studios : les deux entrent
+
+
+# --- GEVI -----------------------------------------------------------------------------------------------------
+
+PAGE_EPISODE = """<html><body><a href="/search">Recherche</a>
+<td>Movie: <a href="video/1234">Film Inventé (Studio)</a></td><a href="/performer/9">Untel</a></body></html>"""
+
+
+def test_film_gevi(tmp_path, monkeypatch):
+    monkeypatch.setattr(bobine.time, "sleep", lambda s: None)
+    cache = bobine.Cache(str(tmp_path / "c.json"))
+    etat = {"appels": 0, "erreurs": 0}
+    f = bobine.film_gevi(cache, "https://www.gayeroticvideoindex.com/episode/1", etat, lambda u: PAGE_EPISODE)
+    assert f == {"adresse": "https://www.gayeroticvideoindex.com/video/1234", "titre": "Film Inventé (Studio)"}
+    assert bobine.film_gevi(cache, "https://www.gayeroticvideoindex.com/episode/1", etat, lambda u: 1 / 0) == f
+    assert etat["appels"] == 1
+
+
+def test_mesurer_gevi(tmp_path, monkeypatch):
+    monkeypatch.setattr(bobine.time, "sleep", lambda s: None)
+    e = "https://www.gayeroticvideoindex.com/episode/"
+    sc = [scene(1, "A", urls=[e + "1"]), scene(2, "B", urls=[e + "2"]), scene(3, "C", urls=[e + "3"]),
+          scene(4, "Voyage Part 1", urls=[e + "4"]), scene(5, "Voyage Part 2", urls=[e + "5"]),
+          scene(6, "D", urls=["https://www.gayeroticvideoindex.com/video/77"])]
+    pages = {"1": PAGE_EPISODE, "2": PAGE_EPISODE, "3": "<p>rien</p>",
+             "4": PAGE_EPISODE.replace("1234", "55"), "5": PAGE_EPISODE.replace("1234", "55")}
     props = bobine.calculer(sc, [], {})
-    m = bobine.mesurer_scene_n(sc, props)
-    assert m["films"] == 2 and m["avec_film_entier"] == 1
-    assert {f["titre"] for f in m["exemples"]} == {"Azur", "Voyage"}
+
+    def lire(u):
+        if u.endswith("3"):
+            raise OSError("délai dépassé")
+        return pages[u.rsplit("/", 1)[1]]
+    m = bobine.mesurer_gevi(sc, props, bobine.Cache(str(tmp_path / "c.json")), lire)
+    assert (m["episodes"], m["erreurs"], m["avec_film"], m["films_2_scenes_ou_plus"]) == (5, 1, 4, 2)
+    assert (m["films_avec_scenes_nouvelles"], m["scenes_nouvelles"]) == (1, 2)
+    assert m["exemples"][0]["film"] == "Film Inventé (Studio)"
 
 
 # --- faux Stash ---------------------------------------------------------------------------------------------
@@ -269,6 +324,10 @@ def isole(tmp_path, monkeypatch):
         monkeypatch.setattr(bobine, nom, str(tmp_path / (nom.split("_")[1].lower() + ".json")))
     monkeypatch.setattr(bobine, "PAUSE_EXTERNE", 0)
     monkeypatch.setattr(bobine.time, "sleep", lambda s: None)
+
+    def pas_de_reseau(url, delai=20):
+        raise OSError("réseau coupé dans les tests")
+    monkeypatch.setattr(bobine, "page_gevi", pas_de_reseau)
     return tmp_path
 
 
@@ -301,21 +360,13 @@ def test_sous_le_seuil(isole, capsys):
     assert resume["sous_le_seuil"] and "critère d'abandon" in capsys.readouterr().err
 
 
-def test_mesure_gevi(isole):
-    u1 = "https://www.gayeroticvideoindex.com/video/11"
-    u2 = "https://www.gayeroticvideoindex.com/episode/22"
-    sc = [scene(1, "A", urls=[u1]), scene(2, "B", urls=[u1 + "/"]), scene(3, "C", urls=[u2])]
-    resume = bobine.tache_calculer(FauxStash(sc, gevi={u1: "Film GEVI"}), bobine.Cache())
-    g = resume["mesure_gevi"]
-    assert (g["scenes_liees"], g["adresses"], g["adresses_partagees"], g["scenes_sur_adresse_partagee"]) == (3, 2, 1, 2)
-    assert g["sortes_d_adresse"] == {"video": 2, "episode": 1}
-    assert g["scraper_groupe"]["avec_nom"] == 1 and g["scraper_groupe"]["exemples"][0]["film"] == "Film GEVI"
-
-
-def test_gevi_en_panne_calcul_termine(isole):
+def test_gevi_en_panne_calcul_termine(isole, monkeypatch):
+    def panne(url, delai=20):
+        raise OSError("délai dépassé")
+    monkeypatch.setattr(bobine, "page_gevi", panne)
     sc = [scene(1, "Voyage Part 1"), scene(2, "Voyage Part 2"),
           scene(3, "Autre", urls=["https://www.gayeroticvideoindex.com/episode/1"])]
-    resume = bobine.tache_calculer(FauxStash(sc, gevi_en_panne=True), bobine.Cache())
+    resume = bobine.tache_calculer(FauxStash(sc), bobine.Cache())
     assert resume["propositions"] == 1 and any("GEVI" in s for s in resume["sources_injoignables"])
 
 

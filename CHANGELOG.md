@@ -1,5 +1,12 @@
 # Changements
 
+## Plugin Bobine 0.3.0 — 05/12/2026
+- Essai réel de 0.2.0 (« Film Essai ») : création et annulation fonctionnent, mais il manquait les scènes « Scene N » d'autres studios. Choix de Julien :
+  - **« Scene N » / « Sc. N » peut créer**, comme « Part N » ; le numéro de volume est gardé (« Numéro 5 » ≠ « Numéro 23 », « Titre 2 » ≠ « Titre ») ; une scène trouvée par IAFD dont le titre porte « Scene N » prend ce numéro ;
+  - **deux versions d'une même scène chez deux studios entrent toutes les deux** au même numéro ; seuls les doublons d'un même studio restent écartés ;
+  - **GEVI** : le lien vers le film est lu sur la page de l'épisode (820 de 837 adresses sont des épisodes, et le scraper de groupe de Stash échoue sur elles) ; mesure seulement (films de 2 scènes ou plus, scènes que les autres indices n'ont pas trouvées, exemples). 1 page par seconde, cache 30 jours.
+- Mesure du 05/12 (0.2.0, second calcul : 3 min 42 s grâce au cache) : 564 films, 4 avec studios réunis ; « Scene N » 31 films en plus (22 avec film entier).
+
 ## Plugin Bobine 0.2.0 — 05/12/2026 (étape 2 : création d'un film d'essai)
 - D'après la mesure du 05/12 sur le vrai Stash (568 films en 17 min 37 s) et les choix de Julien :
   - un film entier partagé par deux studios réunit leurs scènes dans **une seule proposition** (studio du film entier, sinon celui qui a le plus de scènes) ;
