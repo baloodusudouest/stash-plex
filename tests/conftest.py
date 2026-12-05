@@ -25,7 +25,7 @@ def faux_plex():
 
 def fabriquer(faux_stash, faux_plex, boite=None, **reglages):
     r = Reglages(stash_url="http://stash.test", plex_url="http://plex.test", plex_jeton="p",
-                 adresse="http://agent.test", jeton=JETON, delai_regroupement=0, **reglages)
+                 adresse="http://agent.test", jeton=JETON, delai_regroupement=0, **{"films": True, **reglages})
     stash = Stash(r.stash_url, client=httpx.Client(transport=httpx.MockTransport(faux_stash)))
     plex = Plex(r.plex_url, r.plex_jeton, r.lecture_seule, client=httpx.Client(transport=httpx.MockTransport(faux_plex)))
     photos = Photos(stash, client=httpx.Client(transport=httpx.MockTransport(boite or FausseStashBox())))

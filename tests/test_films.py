@@ -224,3 +224,15 @@ def test_film_entier_rejoint_la_collection_depuis_une_partie():
     _poser(app, c, "21")
     ajouts = [a for a in plex.ecritures() if a[1] == "/library/sections/3/all" and a[2].get("id") == "300"]
     assert ajouts and "Film: Forever Test" in ajouts[0][2].values()
+
+
+def test_regroupement_des_films_en_pause_par_defaut():
+    """Choix de Julien (05/12/2026) : pas de collections « Film: » tant que STASH_PLEX_FILMS n'est pas à 1."""
+    from app.config import Reglages
+    assert Reglages().films is False
+    stash, plex = _stash_avec_parties(), FauxPlex({"201": "21", "202": "22", "300": "30"})
+    app, c = fabriquer(stash, plex, films=False)
+    _poser(app, c, "21")
+    poses = [v for a in plex.ecritures() if a[1] == "/library/sections/3/all" for v in a[2].values()]
+    assert "Site: Site Test" in poses and not any(str(v).startswith("Film: ") for v in poses)
+    assert not any("parties" in q or "Compte(" in q for q in stash.requetes)   # aucune recherche de film
