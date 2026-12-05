@@ -1,6 +1,7 @@
-# Publie le plugin PlexSync 2 comme source de plugins de Stash (Réglages › Plugins › Available Plugins › Add source) :
+# Publie les plugins de stash-plex comme source de plugins de Stash (Réglages › Plugins › Available Plugins › Add source) :
 #   https://raw.githubusercontent.com/baloodusudouest/stash-plex/index/index.yml
-# À chaque push sur main qui touche plugin/, construit PlexSync.zip et index.yml et les pousse sur la branche « index ».
+# Plugins : PlexSync 2 (prévient stash-plex) et Bobine (propose des Groupes de films).
+# À chaque push sur main qui touche plugin/, construit un zip par plugin et index.yml, et les pousse sur la branche « index ».
 name: Plugin Stash
 on:
   push:
@@ -14,28 +15,38 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - name: Paquet et index
+      - name: Paquets et index
         run: |
           set -eu
           mkdir -p sortie
-          version=$(sed -n 's/^version: *//p' plugin/PlexSync/PlexSync.yml)
           court=$(git rev-parse --short HEAD)
           date=$(TZ=UTC git log -1 --format=%cd --date=format-local:'%Y-%m-%d %H:%M:%S')
-          (cd plugin/PlexSync && zip -q -X -r ../../sortie/PlexSync.zip PlexSync.yml PlexSync.py)
-          somme=$(sha256sum sortie/PlexSync.zip | cut -d' ' -f1)
-          cat > sortie/index.yml <<EOF
-          - id: PlexSync
-            name: Plex Sync (stash-plex)
-            metadata:
-              description: Prévient stash-plex quand une scène change ; stash-plex demande à Plex de relire sa fiche. N'écrit rien dans Stash.
-            version: ${version}-${court}
-            date: "${date}"
-            path: PlexSync.zip
-            sha256: ${somme}
-          EOF
-          sed -i 's/^          //' sortie/index.yml
+          : > sortie/index.yml
+          # paquet <id> <nom affiché> <description> <fichiers…>
+          paquet() {
+            id=$1; nom=$2; description=$3; shift 3
+            version=$(sed -n 's/^version: *//p' "plugin/$id/$id.yml")
+            (cd "plugin/$id" && zip -q -X -r "../../sortie/$id.zip" "$@")
+            somme=$(sha256sum "sortie/$id.zip" | cut -d' ' -f1)
+            {
+              echo "- id: $id"
+              echo "  name: $nom"
+              echo "  metadata:"
+              echo "    description: \"$description\""
+              echo "  version: ${version}-${court}"
+              echo "  date: \"${date}\""
+              echo "  path: $id.zip"
+              echo "  sha256: $somme"
+            } >> sortie/index.yml
+          }
+          paquet PlexSync "Plex Sync (stash-plex)" \
+            "Prévient stash-plex quand une scène change ; stash-plex demande à Plex de relire sa fiche. N'écrit rien dans Stash." \
+            PlexSync.yml PlexSync.py
+          paquet Bobine "Bobine" \
+            "Propose de ranger en Groupes les scènes d'un même film (Part N, fiche IAFD), film entier en tête. 0.1.0 : calcul à blanc, n'écrit rien dans Stash." \
+            Bobine.yml bobine.py
           cat sortie/index.yml
-          python3 -c "import yaml,sys; d=yaml.safe_load(open('sortie/index.yml')); assert d[0]['id']=='PlexSync'"
+          python3 -c "import yaml; d=yaml.safe_load(open('sortie/index.yml')); assert [p['id'] for p in d]==['PlexSync','Bobine']"
       - name: Branche index
         run: |
           set -eu
@@ -43,6 +54,6 @@ jobs:
           git init -q -b index
           git config user.name "github-actions"
           git config user.email "github-actions@users.noreply.github.com"
-          git add index.yml PlexSync.zip
-          git commit -q -m "Plugin PlexSync ${GITHUB_SHA::7}"
+          git add index.yml PlexSync.zip Bobine.zip
+          git commit -q -m "Plugins PlexSync et Bobine ${GITHUB_SHA::7}"
           git push -q -f "https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/${{ github.repository }}" index

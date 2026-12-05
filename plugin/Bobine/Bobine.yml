@@ -1,0 +1,13 @@
+name: Bobine
+description: Propose de ranger en Groupes les scènes d'un même film (« Part N », fiche IAFD), film entier en tête. Version 0.1.0 = calcul à blanc, n'écrit rien dans Stash.
+version: 0.1.0
+url: https://github.com/baloodusudouest/stash-plex
+exec:
+  - python3
+  - "{pluginDir}/bobine.py"
+interface: raw
+tasks:
+  - name: "Bobine : calculer (à blanc)"
+    description: Lit toutes les scènes, cherche les films (Part N, IAFD, film entier du dossier movies, mesure de StashDB, ThePornDB et GEVI), écrit propositions.json dans le dossier du plugin et un résumé dans le journal. Aucune écriture dans Stash.
+    defaultArgs:
+      mode: calculer

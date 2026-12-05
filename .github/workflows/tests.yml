@@ -17,5 +17,8 @@ jobs:
           python-version: "3.12"
       - run: pip install -r requirements-dev.txt
       - run: python -m pytest -q
-      - name: Plugin PlexSync compilable avec la bibliothèque standard seule
-        run: python -m py_compile plugin/PlexSync/PlexSync.py
+      - name: Plugins PlexSync et Bobine compilables avec la bibliothèque standard seule
+        run: |
+          python -m py_compile plugin/PlexSync/PlexSync.py plugin/Bobine/bobine.py
+          python -m venv /tmp/nu
+          /tmp/nu/bin/python -I -c "import importlib.util as u; s=u.spec_from_file_location('b','plugin/Bobine/bobine.py'); m=u.module_from_spec(s); s.loader.exec_module(m)"

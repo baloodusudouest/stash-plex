@@ -1,5 +1,12 @@
 # Changements
 
+## Plugin Bobine 0.1.0 — 05/12/2026 (étape 1 : calcul à blanc)
+- Nouveau plugin Stash `plugin/Bobine/`, publié par la même source que PlexSync 2 (`index.yml` contient désormais PlexSync et Bobine).
+- Tâche « Bobine : calculer (à blanc) » : lit toutes les scènes et les groupes, propose les films (« Part N » + même studio, fiche IAFD par le scraper IAFD de Stash, film entier du dossier `movies/` en position 0), repère les groupes existants à compléter, les doublons possibles (même numéro, durées à moins de 5 %) et les séries possibles (« Episode »).
+- Mesure seulement, sur un échantillon de 30 scènes : StashDB et ThePornDB (le type Scene de la stash-box a-t-il un champ de film ?), GEVI (le scraper renvoie-t-il un groupe ?).
+- Sorties : `propositions.json` dans le dossier du plugin, résumé et 30 exemples dans le journal de Stash, critère d'abandon (moins de 30 films) signalé. Cache des sources externes 30 jours (absence 7 jours), 1 requête par seconde.
+- **Aucune mutation** vers Stash (garde-fou et tests). L'image Docker de stash-plex ne change pas.
+
 ## 0.10.0 — 05/12/2026
 - Pochette des collections **Site** : mosaïque de 6 scènes du site (tirées au hasard) assombrie en fond, logo du site bien visible au centre (sur une bande sombre ; pastille claire sous un logo sombre ; le nom écrit à défaut de logo).
 - Pochette des collections **Studio** (réseau) : logos des sites du réseau en fond (atténués), logo du réseau bien visible au centre. Un studio sans réseau parent prend la pochette d'un site.

@@ -57,6 +57,11 @@ Ne publiez pas le port vers Internet.
 
 PlexSync n'écrit rien dans Stash : il prévient seulement stash-plex, qui retrouve l'élément dans Plex et demande sa relecture.
 
+### 4. Stash (Bobine, facultatif)
+Plugin de la même source : propose de ranger en **Groupes** les scènes d'un même film (« Titre Part N » d'un même studio, fiche IAFD), avec le film entier du dossier `movies/` en tête.
+
+**Version 0.1.0 = calcul à blanc** : Réglages › Tâches › *Plugin Tasks* › « Bobine : calculer (à blanc) ». Rien n'est écrit dans Stash ; le résumé (nombre de films par indice, 30 exemples, temps) va dans le journal de Stash et le détail dans `propositions.json`, dans le dossier du plugin. StashDB, ThePornDB et GEVI sont seulement mesurés sur un échantillon. La création des groupes viendra ensuite, après la mesure.
+
 ## Suivi
 - `GET /health` : état, version, nombres (aucun nom).
 - `POST /stash/affiches/revoir` avec l'en-tête `X-Stash-Plex-Jeton` : après un changement de dessin, remplace les anciennes affiches de stash-plex sans attendre Plex.

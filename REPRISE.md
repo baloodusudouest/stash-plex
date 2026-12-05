@@ -2,6 +2,14 @@
 
 À lire en premier. La référence de l'installation réelle est le coffre « Maison » (privé), note « stash-plex ».
 
+## Plugin Bobine (05/12/2026)
+- Dossier et arbitrages : projet Claude `claude/bobine-dossier.md`, `claude/bobine-conseil.md` ; note du coffre « Bobine ».
+- 0.1.0 = **étape 1, calcul à blanc** (aucune écriture dans Stash). **Jamais lancé sur le vrai Stash.**
+- À faire par Julien : installer Bobine par la source de plugins, lancer la tâche, relever le résumé du journal (films par indice, mesure StashDB / ThePornDB / GEVI, temps). Premier calcul long : ~420 fiches IAFD à 1 par seconde (environ 10 min), ensuite en cache.
+- Étape 2 (création d'un seul groupe : réglage « Autoriser les écritures » faux par défaut, sauvegarde `backupDatabase`, anti-doublon, journal et annulation) puis étape 3 (page, lots par studio, refus) : selon la mesure. Moins de 30 films : pas de page.
+- Le module « Part N » de `bobine.py` est une copie de `app/fiche.py` : un test vérifie qu'ils donnent les mêmes résultats ; modifier les deux ensemble.
+- `propositions.json` et `cache.json` vivent dans le dossier du plugin : une mise à jour du plugin par la source peut les effacer (le cache se refait).
+
 ## Essais sur la vraie installation (04/12/2026, soir, 0.1.0)
 - Fournisseur enregistré, bibliothèque d'essai « Stash 2 » (scanner Plex Movie, agent Stash) : fiches servies (titre, studio, genres, rôles), collections posées.
 - Affiches : la moitié des éléments sans affiche choisie → corrigé en 0.1.1.
