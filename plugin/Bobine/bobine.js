@@ -1,0 +1,595 @@
+// Bobine 0.5.0 — page « Regroupements » dans Stash (/plugin/bobine).
+// Sans JSX ni outil de construction : React de Stash par PluginApi.React.createElement.
+// Toutes les écritures passent par le script Python (runPluginOperation / runPluginTask) et ses garde-fous :
+// réglage « Autoriser les écritures », sauvegarde de la base avant la première écriture, journal des créations.
+(function () {
+  "use strict";
+
+  const PluginApi = window.PluginApi;
+  if (!PluginApi) return;
+  const React = PluginApi.React;
+  const h = React.createElement;
+  const { useState, useEffect, useMemo, useCallback, useRef } = React;
+  const { NavLink, Link } = PluginApi.libraries.ReactRouterDOM;
+
+  const ID_PLUGIN = "Bobine";
+  const ROUTE = "/plugin/bobine";
+  const TACHE_CALCUL = "Bobine : calculer (à blanc)";
+
+  // ---------------------------------------------------------------------------------------------------------
+  // Appels à Stash
+
+  function adresse(chemin) {
+    const base = document.querySelector("base");
+    const racine = base && base.href ? base.href : window.location.origin + "/";
+    return new URL(chemin.replace(/^\//, ""), racine).toString();
+  }
+
+  async function graphql(query, variables) {
+    const r = await fetch(adresse("/graphql"), {
+      method: "POST",
+      credentials: "same-origin",
+      headers: { "Content-Type": "application/json", Accept: "application/json" },
+      body: JSON.stringify({ query, variables: variables || {} }),
+    });
+    let corps;
+    try {
+      corps = await r.json();
+    } catch (e) {
+      throw new Error(`Stash a répondu ${r.status} sans JSON`);
+    }
+    if (corps.errors && corps.errors.length) {
+      throw new Error(corps.errors.map((e) => e.message).join(" ; "));
+    }
+    return corps.data;
+  }
+
+  // Opération immédiate du script (lire, creer, refuser, ne_plus_refuser, annuler).
+  async function operation(args) {
+    const d = await graphql(
+      "mutation O($p: ID!, $a: Map) { runPluginOperation(plugin_id: $p, args: $a) }",
+      { p: ID_PLUGIN, a: args }
+    );
+    let sortie = d.runPluginOperation;
+    if (typeof sortie === "string") {
+      try {
+        sortie = JSON.parse(sortie);
+      } catch (e) {
+        /* texte brut */
+      }
+    }
+    if (sortie && typeof sortie === "object" && sortie.error) throw new Error(sortie.error);
+    if (sortie && typeof sortie === "object" && "output" in sortie && Object.keys(sortie).length <= 2) {
+      return sortie.output;
+    }
+    return sortie;
+  }
+
+  // Tâche de fond dans la file de Stash (calcul, lot d'un studio) ; rend l'identifiant du travail.
+  async function tache(nomTache, args, description) {
+    if (nomTache) {
+      const d = await graphql("mutation T($p: ID!, $t: String) { runPluginTask(plugin_id: $p, task_name: $t) }", {
+        p: ID_PLUGIN,
+        t: nomTache,
+      });
+      return d.runPluginTask;
+    }
+    try {
+      const d = await graphql(
+        "mutation T($p: ID!, $d: String, $a: Map) { runPluginTask(plugin_id: $p, description: $d, args_map: $a) }",
+        { p: ID_PLUGIN, d: description, a: args }
+      );
+      return d.runPluginTask;
+    } catch (e) {
+      // Stash plus ancien : arguments sous l'ancienne forme (liste clé / valeur).
+      const liste = Object.keys(args).map((k) => ({ key: k, value: { str: String(args[k]) } }));
+      const d = await graphql(
+        "mutation T($p: ID!, $d: String, $a: [PluginArgInput!]) { runPluginTask(plugin_id: $p, description: $d, args: $a) }",
+        { p: ID_PLUGIN, d: description, a: liste }
+      );
+      return d.runPluginTask;
+    }
+  }
+
+  async function etatTravail(id) {
+    const d = await graphql("query J($i: ID!) { findJob(input: {id: $i}) { id status progress error } }", { i: id });
+    return d.findJob;
+  }
+
+  // ---------------------------------------------------------------------------------------------------------
+  // Petits morceaux
+
+  const LIBELLES_INDICE = {
+    part: "Part / Episode N",
+    scene: "Scene N",
+    iafd: "IAFD",
+    gevi: "GEVI",
+    gevi_acteurs: "GEVI (acteurs)",
+    film_entier: "film entier",
+    studios_reunis: "studios réunis",
+  };
+
+  function duree(secondes) {
+    if (!secondes) return "";
+    const s = Math.round(secondes);
+    const hh = Math.floor(s / 3600);
+    const mm = Math.floor((s % 3600) / 60);
+    const ss = String(s % 60).padStart(2, "0");
+    return hh ? `${hh}:${String(mm).padStart(2, "0")}:${ss}` : `${mm}:${ss}`;
+  }
+
+  function date(iso) {
+    if (!iso) return "";
+    const d = new Date(iso);
+    if (isNaN(d.getTime())) return iso;
+    return d.toLocaleString("fr-FR", { dateStyle: "short", timeStyle: "short" });
+  }
+
+  function pastille(texte, sorte, titre) {
+    return h("span", { className: `bobine-pastille bobine-${sorte || "neutre"}`, title: titre || "" }, texte);
+  }
+
+  function IconeBobine() {
+    return h(
+      "svg",
+      { viewBox: "0 0 24 24", width: 18, height: 18, fill: "none", stroke: "currentColor", strokeWidth: 2,
+        strokeLinecap: "round", strokeLinejoin: "round", "aria-hidden": "true" },
+      h("circle", { cx: 12, cy: 12, r: 9 }),
+      h("circle", { cx: 12, cy: 12, r: 1.5 }),
+      h("circle", { cx: 12, cy: 6.5, r: 1.8 }),
+      h("circle", { cx: 12, cy: 17.5, r: 1.8 }),
+      h("circle", { cx: 6.5, cy: 12, r: 1.8 }),
+      h("circle", { cx: 17.5, cy: 12, r: 1.8 })
+    );
+  }
+
+  function normaliser(t) {
+    return String(t || "")
+      .normalize("NFD")
+      .replace(/[̀-ͯ]/g, "")
+      .toLowerCase();
+  }
+
+  // ---------------------------------------------------------------------------------------------------------
+  // Carte d'une proposition
+
+  function Carte(props) {
+    const { p, ecritures, occupe, encours, onCreer, onRefuser } = props;
+    const [choix, setChoix] = useState(() => {
+      const c = {};
+      p.scenes.forEach((sc) => {
+        c[sc.id] = { pris: !sc.doublon, position: sc.position };
+      });
+      return c;
+    });
+
+    const pris = p.scenes.filter((sc) => choix[sc.id] && choix[sc.id].pris);
+    const positions = pris.map((sc) => Number(choix[sc.id].position));
+    const positionsOk = positions.every((n) => Number.isInteger(n) && n >= 0 && n <= 999);
+    const enDouble = positions.length !== new Set(positions).size;
+    const modifie = p.scenes.some(
+      (sc) => choix[sc.id].pris !== !sc.doublon || Number(choix[sc.id].position) !== sc.position
+    );
+
+    const raisons = [];
+    if (p.scenes.some((sc) => sc.doublon)) raisons.push(pastille("doublon possible", "attention", "même studio, même numéro, durées proches : décochée par défaut"));
+    if (p.scenes.some((sc) => sc.serie) && !p.film_entier) raisons.push(pastille("série ?", "attention", "« Episode » sans film entier : peut être une série plutôt qu'un film"));
+    if (p.indices.includes("gevi_acteurs")) raisons.push(pastille("acteurs : à vérifier", "attention", "scènes retrouvées par les noms des acteurs sur GEVI"));
+    if (p.indices.includes("gevi") && !p.film_entier) raisons.push(pastille("GEVI sans film entier", "attention"));
+
+    function changer(id, champ, valeur) {
+      setChoix((c) => Object.assign({}, c, { [id]: Object.assign({}, c[id], { [champ]: valeur }) }));
+    }
+
+    function creer() {
+      const liste = pris.map((sc) => ({ id: sc.id, position: Number(choix[sc.id].position) }));
+      onCreer(p, modifie ? liste : null);
+    }
+
+    const bloque = !ecritures || occupe || !pris.length || !positionsOk;
+    let motif = "";
+    if (!ecritures) motif = "« Autoriser les écritures » n'est pas coché dans les réglages de Bobine";
+    else if (!pris.length) motif = "aucune scène cochée";
+    else if (!positionsOk) motif = "position entre 0 et 999";
+
+    return h(
+      "div",
+      { className: "bobine-carte" + (p.sure ? " bobine-sure" : "") },
+      h(
+        "div",
+        { className: "bobine-carte-tete" },
+        h("div", { className: "bobine-titre" }, p.titre),
+        h(
+          "div",
+          { className: "bobine-pastilles" },
+          p.sure ? pastille("sûr", "ok") : null,
+          p.mode === "completer" && p.groupe_existant
+            ? h(Link, { to: `/groups/${p.groupe_existant.id}`, className: "bobine-pastille bobine-info" },
+                `compléter « ${p.groupe_existant.name} »`)
+            : pastille("nouveau groupe", "info"),
+          p.indices.filter((i) => LIBELLES_INDICE[i]).map((i) => h(React.Fragment, { key: i }, pastille(LIBELLES_INDICE[i]))),
+          raisons.map((r, i) => h(React.Fragment, { key: "r" + i }, r))
+        )
+      ),
+      h(
+        "table",
+        { className: "bobine-scenes" },
+        h(
+          "tbody",
+          null,
+          p.scenes.map((sc) =>
+            h(
+              "tr",
+              { key: sc.id, className: choix[sc.id].pris ? "" : "bobine-ecartee" },
+              h("td", { className: "bobine-case" },
+                h("input", { type: "checkbox", checked: choix[sc.id].pris, disabled: occupe,
+                  title: "mettre cette scène dans le groupe",
+                  onChange: (e) => changer(sc.id, "pris", e.target.checked) })),
+              h("td", { className: "bobine-vignette" },
+                h("a", { href: adresse(`/scenes/${sc.id}`), target: "_blank", rel: "noopener" },
+                  h("img", { src: adresse(`/scene/${sc.id}/screenshot`), loading: "lazy", alt: "" }))),
+              h("td", { className: "bobine-scene" },
+                h("a", { href: adresse(`/scenes/${sc.id}`), target: "_blank", rel: "noopener" }, sc.titre || `scène ${sc.id}`),
+                h("div", { className: "bobine-details" },
+                  [sc.film_entier ? "film entier" : null, duree(sc.duree), sc.date,
+                   sc.studio && sc.studio !== p.studio.name ? sc.studio : null,
+                   sc.groupes && sc.groupes.length ? "groupes : " + sc.groupes.join(", ") : null]
+                    .filter(Boolean).join(" · ")),
+                h("div", { className: "bobine-pastilles" },
+                  sc.film_entier ? null : pastille(LIBELLES_INDICE[sc.indice] || sc.indice),
+                  sc.doublon ? pastille("doublon ?", "attention") : null,
+                  sc.serie && !p.film_entier ? pastille("série ?", "attention") : null)),
+              h("td", { className: "bobine-position" },
+                h("label", null, "position",
+                  h("input", { type: "number", min: 0, max: 999, className: "form-control form-control-sm text-input",
+                    value: choix[sc.id].position, disabled: occupe || !choix[sc.id].pris,
+                    onChange: (e) => changer(sc.id, "position", e.target.value) })))
+            )
+          )
+        )
+      ),
+      h(
+        "div",
+        { className: "bobine-actions" },
+        enDouble ? h("span", { className: "bobine-note" }, "deux scènes à la même position") : null,
+        modifie ? h("span", { className: "bobine-note" }, "choix modifié") : null,
+        h("button", { className: "btn btn-secondary btn-sm", disabled: occupe, onClick: () => onRefuser(p),
+          title: "ne plus proposer ce film (rien n'est écrit dans Stash)" }, "Refuser"),
+        h("button", { className: "btn btn-primary btn-sm", disabled: bloque, title: motif, onClick: creer },
+          encours ? "…" : p.mode === "completer" ? "Compléter" : "Créer")
+      )
+    );
+  }
+
+  // ---------------------------------------------------------------------------------------------------------
+  // Section d'un studio
+
+  function Studio(props) {
+    const { studio, ouvert, basculer, ecritures, occupes, travail, onCreer, onRefuser, onLot } = props;
+    const sures = studio.propositions.filter((p) => p.sure);
+    return h(
+      "section",
+      { className: "bobine-studio" },
+      h(
+        "div",
+        { className: "bobine-studio-tete" },
+        h("button", { className: "btn btn-link bobine-deplier", onClick: basculer, "aria-expanded": ouvert },
+          (ouvert ? "▾ " : "▸ ") + (studio.nom || "(sans studio)")),
+        h("span", { className: "bobine-compte" },
+          `${studio.propositions.length} film${studio.propositions.length > 1 ? "s" : ""}, ${sures.length} sûr${sures.length > 1 ? "s" : ""}`),
+        h("button", {
+          className: "btn btn-primary btn-sm",
+          disabled: !ecritures || !sures.length || !!travail || Object.values(occupes).some(Boolean),
+          title: !ecritures ? "« Autoriser les écritures » n'est pas coché dans les réglages de Bobine"
+            : `crée (ou complète) les ${sures.length} propositions sûres de ce studio, dans la file des tâches de Stash`,
+          onClick: () => onLot(studio, sures.length),
+        }, "Créer les propositions sûres de ce studio")
+      ),
+      ouvert
+        ? studio.propositions.map((p) =>
+            h(Carte, { key: p.cle, p, ecritures, encours: !!occupes[p.cle],
+              // Une seule écriture à la fois (le journal des créations est un fichier) : tout attend la précédente.
+              occupe: Object.values(occupes).some(Boolean) || !!travail, onCreer, onRefuser }))
+        : null
+    );
+  }
+
+  // ---------------------------------------------------------------------------------------------------------
+  // Page
+
+  function Page() {
+    const [donnees, setDonnees] = useState(null);
+    const [erreur, setErreur] = useState("");
+    const [message, setMessage] = useState(null);
+    const [onglet, setOnglet] = useState("propositions");
+    const [recherche, setRecherche] = useState("");
+    const [suresSeules, setSuresSeules] = useState(false);
+    const [ouverts, setOuverts] = useState({});
+    const [occupes, setOccupes] = useState({});
+    const [travail, setTravail] = useState(null);
+    const vivant = useRef(true);
+
+    const dire = useCallback((texte, sorte) => setMessage({ texte, sorte: sorte || "ok", t: Date.now() }), []);
+
+    const charger = useCallback(async () => {
+      try {
+        const d = await operation({ mode: "lire" });
+        if (vivant.current) {
+          setDonnees(d);
+          setErreur("");
+        }
+      } catch (e) {
+        if (vivant.current) setErreur(e.message);
+      }
+    }, []);
+
+    useEffect(() => {
+      vivant.current = true;
+      charger();
+      return () => {
+        vivant.current = false;
+      };
+    }, [charger]);
+
+    // Suivi d'une tâche de fond (calcul ou lot) jusqu'à la fin.
+    useEffect(() => {
+      if (!travail) return undefined;
+      let fini = false;
+      const tour = async () => {
+        try {
+          const j = await etatTravail(travail.id);
+          if (!vivant.current || fini) return;
+          if (!j || ["FINISHED", "CANCELLED", "FAILED"].includes(j.status)) {
+            fini = true;
+            setTravail(null);
+            if (j && j.status === "FAILED") dire(`${travail.libelle} : échec${j.error ? " — " + j.error : ""}`, "erreur");
+            else if (j && j.status === "CANCELLED") dire(`${travail.libelle} : annulé`, "attention");
+            else dire(`${travail.libelle} : terminé (détail dans le journal de Stash)`);
+            charger();
+            return;
+          }
+          setTravail((t) => (t ? Object.assign({}, t, { progression: j.progress }) : t));
+        } catch (e) {
+          /* nouvel essai au tour suivant */
+        }
+      };
+      const minuterie = setInterval(tour, 2500);
+      tour();
+      return () => {
+        fini = true;
+        clearInterval(minuterie);
+      };
+    }, [travail && travail.id, charger, dire]);
+
+    const propositions = (donnees && donnees.propositions) || [];
+    const ecritures = !!(donnees && donnees.ecritures);
+
+    const studios = useMemo(() => {
+      const q = normaliser(recherche.trim());
+      const par = new Map();
+      propositions.forEach((p) => {
+        if (suresSeules && !p.sure) return;
+        if (q) {
+          const texte = normaliser([p.titre, p.studio.name].concat(p.scenes.map((s) => s.titre)).join(" "));
+          if (!texte.includes(q)) return;
+        }
+        const id = String(p.studio.id);
+        if (!par.has(id)) par.set(id, { id, nom: p.studio.name, propositions: [] });
+        par.get(id).propositions.push(p);
+      });
+      return Array.from(par.values()).sort((a, b) => (a.nom || "").localeCompare(b.nom || "", "fr"));
+    }, [propositions, recherche, suresSeules]);
+
+    async function creer(p, scenes) {
+      setOccupes((o) => Object.assign({}, o, { [p.cle]: true }));
+      try {
+        const args = { mode: "creer", cle: p.cle };
+        if (scenes) args.scenes = JSON.stringify(scenes);
+        const r = await operation(args);
+        dire(r && r.message ? r.message : `« ${p.titre} » fait`);
+        await charger();
+      } catch (e) {
+        dire(`« ${p.titre} » : ${e.message}`, "erreur");
+      } finally {
+        if (vivant.current) setOccupes((o) => Object.assign({}, o, { [p.cle]: false }));
+      }
+    }
+
+    async function refuser(p) {
+      setOccupes((o) => Object.assign({}, o, { [p.cle]: true }));
+      try {
+        const r = await operation({ mode: "refuser", cle: p.cle });
+        dire(r.message);
+        await charger();
+      } catch (e) {
+        dire(e.message, "erreur");
+      } finally {
+        if (vivant.current) setOccupes((o) => Object.assign({}, o, { [p.cle]: false }));
+      }
+    }
+
+    async function nePlusRefuser(r) {
+      try {
+        const s = await operation({ mode: "ne_plus_refuser", cle: r.cle });
+        dire(s.message);
+        await charger();
+      } catch (e) {
+        dire(e.message, "erreur");
+      }
+    }
+
+    async function annuler(c) {
+      const quoi = c.cree ? `supprimer le groupe « ${c.nom} »` : `retirer les ${c.scenes_ajoutees.length} scènes ajoutées à « ${c.nom} »`;
+      if (!window.confirm(`Bobine va ${quoi}. Continuer ?`)) return;
+      try {
+        const s = await operation({ mode: "annuler", numero: c.numero });
+        dire(s.message);
+        await charger();
+      } catch (e) {
+        dire(e.message, "erreur");
+      }
+    }
+
+    async function lot(studio, nombre) {
+      if (!window.confirm(`Créer (ou compléter) ${nombre} films de « ${studio.nom} » ? La base de Stash est sauvegardée avant la première écriture du calcul.`)) return;
+      try {
+        const id = await tache(null, { mode: "creer_lot", studio: studio.id }, `Bobine : lot « ${studio.nom} »`);
+        setTravail({ id, libelle: `Lot « ${studio.nom} »`, progression: 0 });
+      } catch (e) {
+        dire(e.message, "erreur");
+      }
+    }
+
+    async function recalculer() {
+      try {
+        const id = await tache(TACHE_CALCUL);
+        setTravail({ id, libelle: "Calcul", progression: 0 });
+      } catch (e) {
+        dire(e.message, "erreur");
+      }
+    }
+
+    // --- rendu --------------------------------------------------------------------------------------------
+
+    const resume = donnees && donnees.resume;
+    const refusees = (donnees && donnees.refusees) || [];
+    const creations = (donnees && donnees.creations) || [];
+    const sures = propositions.filter((p) => p.sure).length;
+    const tousOuverts = !!recherche.trim() || studios.length <= 3;
+
+    const entete = h(
+      "div",
+      { className: "bobine-entete" },
+      h("h2", null, h(IconeBobine), " Regroupements"),
+      h(
+        "div",
+        { className: "bobine-etat" },
+        resume
+          ? h("span", null, `Calcul du ${date(resume.date)} (Bobine ${resume.version_plugin}) : ${propositions.length} films à traiter, ${sures} sûrs`)
+          : h("span", null, "Aucun calcul pour l'instant."),
+        ecritures
+          ? pastille("écritures autorisées", "ok")
+          : h(Link, { to: "/settings?tab=plugins", className: "bobine-pastille bobine-attention",
+              title: "Réglages › Plugins › Bobine" }, "écritures désactivées : cocher « Autoriser les écritures »"),
+        h("button", { className: "btn btn-secondary btn-sm", disabled: !!travail, onClick: recalculer,
+          title: "relit toutes les scènes (aucune écriture dans Stash)" },
+          travail && travail.libelle === "Calcul" ? `Calcul… ${Math.round((travail.progression || 0) * 100)} %` : "Recalculer")
+      ),
+      travail
+        ? h("div", { className: "bobine-travail" },
+            h("div", { className: "progress" },
+              h("div", { className: "progress-bar", style: { width: `${Math.round((travail.progression || 0) * 100)}%` } })),
+            h("span", null, `${travail.libelle} en cours…`))
+        : null,
+      message
+        ? h("div", { className: `bobine-message bobine-${message.sorte}`, key: message.t },
+            message.texte, h("button", { className: "btn btn-link btn-sm", onClick: () => setMessage(null) }, "×"))
+        : null,
+      erreur ? h("div", { className: "bobine-message bobine-erreur" }, `Lecture impossible : ${erreur}`) : null
+    );
+
+    const onglets = h(
+      "ul",
+      { className: "nav nav-tabs bobine-onglets" },
+      [
+        ["propositions", `Propositions (${propositions.length})`],
+        ["refusees", `Refusées (${refusees.length})`],
+        ["creees", `Créées par Bobine (${creations.filter((c) => !c.annulee).length})`],
+      ].map(([cle, libelle]) =>
+        h("li", { className: "nav-item", key: cle },
+          h("a", { href: "#", className: "nav-link" + (onglet === cle ? " active" : ""),
+            onClick: (e) => { e.preventDefault(); setOnglet(cle); } }, libelle)))
+    );
+
+    let corps = null;
+    if (!donnees && !erreur) {
+      corps = h("div", { className: "bobine-vide" }, "Chargement…");
+    } else if (onglet === "propositions") {
+      corps = h(
+        "div",
+        null,
+        h(
+          "div",
+          { className: "bobine-filtres" },
+          h("input", { type: "search", className: "form-control text-input", placeholder: "Chercher un film, un studio, une scène…",
+            value: recherche, onChange: (e) => setRecherche(e.target.value) }),
+          h("label", { className: "bobine-coche" },
+            h("input", { type: "checkbox", checked: suresSeules, onChange: (e) => setSuresSeules(e.target.checked) }),
+            " sûres seulement"),
+          h("button", { className: "btn btn-link btn-sm", onClick: () => {
+            const tout = {};
+            const fermer = studios.every((s) => ouverts[s.id]);
+            studios.forEach((s) => { tout[s.id] = !fermer; });
+            setOuverts(tout);
+          } }, "Tout déplier / replier")
+        ),
+        resume && resume.sous_le_seuil
+          ? h("div", { className: "bobine-message bobine-attention" },
+              `Moins de ${resume.seuil_abandon} films proposés au dernier calcul.`)
+          : null,
+        studios.length
+          ? studios.map((s) =>
+              h(Studio, {
+                key: s.id, studio: s, ecritures, occupes, travail,
+                ouvert: tousOuverts || !!ouverts[s.id],
+                basculer: () => setOuverts((o) => Object.assign({}, o, { [s.id]: !o[s.id] })),
+                onCreer: creer, onRefuser: refuser, onLot: lot,
+              }))
+          : h("div", { className: "bobine-vide" }, resume ? "Rien à proposer." : "Lancer « Recalculer » pour chercher les films.")
+      );
+    } else if (onglet === "refusees") {
+      corps = refusees.length
+        ? h("table", { className: "table table-sm bobine-liste" },
+            h("thead", null, h("tr", null, h("th", null, "Film"), h("th", null, "Studio"), h("th", null, "Refusé le"), h("th", null, ""), h("th", null, ""))),
+            h("tbody", null, refusees.map((r) =>
+              h("tr", { key: r.cle },
+                h("td", null, r.titre), h("td", null, r.studio), h("td", null, date(r.date)),
+                h("td", null, r.encore_proposee ? "" : pastille("plus dans le calcul", "neutre")),
+                h("td", { className: "text-right" },
+                  h("button", { className: "btn btn-secondary btn-sm", onClick: () => nePlusRefuser(r) }, "Ne plus refuser"))))))
+        : h("div", { className: "bobine-vide" }, "Aucun film refusé.");
+    } else {
+      corps = creations.length
+        ? h("table", { className: "table table-sm bobine-liste" },
+            h("thead", null, h("tr", null, h("th", null, "N°"), h("th", null, "Groupe"), h("th", null, "Studio"),
+              h("th", null, "Quoi"), h("th", null, "Le"), h("th", null, ""))),
+            h("tbody", null, creations.map((c) =>
+              h("tr", { key: c.numero, className: c.annulee ? "bobine-ecartee" : "" },
+                h("td", null, c.numero),
+                h("td", null, c.annulee ? c.nom : h(Link, { to: `/groups/${c.groupe_id}` }, c.nom)),
+                h("td", null, c.studio || ""),
+                h("td", null, `${c.cree ? "créé" : "complété"}, ${c.scenes_ajoutees.length} scène${c.scenes_ajoutees.length > 1 ? "s" : ""}`
+                  + (c.origine ? ` (${c.origine})` : "")),
+                h("td", null, date(c.date)),
+                h("td", { className: "text-right" },
+                  c.annulee
+                    ? pastille(`annulé le ${date(c.annulee)}`, "neutre")
+                    : h("button", { className: "btn btn-secondary btn-sm", disabled: !ecritures,
+                        title: ecritures ? "défait cette création si personne n'y a touché" : "« Autoriser les écritures » n'est pas coché",
+                        onClick: () => annuler(c) }, "Annuler"))))))
+        : h("div", { className: "bobine-vide" }, "Bobine n'a encore rien créé.");
+    }
+
+    return h("div", { className: "bobine-page container-fluid" }, entete, onglets, corps);
+  }
+
+  // ---------------------------------------------------------------------------------------------------------
+  // Route et bouton dans la barre de Stash
+
+  PluginApi.register.route(ROUTE, Page);
+
+  PluginApi.patch.before("MainNavBar.UtilityItems", function (props) {
+    return [
+      {
+        children: h(
+          React.Fragment,
+          null,
+          props.children,
+          h(NavLink, { className: "nav-utility", exact: true, to: ROUTE },
+            h("button", { className: "btn minimal d-flex align-items-center h-100 btn-primary", title: "Bobine : regroupements" },
+              h(IconeBobine)))
+        ),
+      },
+    ];
+  });
+})();

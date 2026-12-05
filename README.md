@@ -60,12 +60,14 @@ PlexSync n'écrit rien dans Stash : il prévient seulement stash-plex, qui retro
 ### 4. Stash (Bobine, facultatif)
 Plugin de la même source : propose de ranger en **Groupes** les scènes d'un même film (« Titre Part N », « Episode N » ou « Scene N » d'un même studio, pages GEVI, fiche IAFD), avec le film entier du dossier `movies/` en position 0.
 
+**Page « Regroupements »** : bouton bobine dans la barre du haut de Stash (adresse `/plugin/bobine`). Propositions du dernier calcul rangées par studio ; pour chaque film, cocher les scènes, corriger les positions, puis **Créer** (ou **Compléter**) ou **Refuser** ; **Créer les propositions sûres de ce studio** en un lot ; onglets **Refusées** (*Ne plus refuser*) et **Créées par Bobine** (*Annuler*) ; **Recalculer**. Les boutons d'écriture restent grisés tant que *Autoriser les écritures* n'est pas coché (Réglages › Plugins › Bobine).
+
 Réglages › Tâches › *Plugin Tasks* :
 - **Bobine : calculer (à blanc)** : rien n'est écrit dans Stash ; résumé (films par indice, scènes rangées par GEVI, films entiers retrouvés par la recherche GEVI, 30 exemples, temps) dans le journal de Stash, détail dans `propositions.json` (dossier du plugin).
 - **Bobine : créer le film de l'essai** : crée le groupe du film écrit dans le réglage *Film à créer (essai)* (titre, ou clé `studio|titre` si deux studios ont le même titre), ou complète le groupe existant. Seulement si *Autoriser les écritures* est coché ; sauvegarde de la base de Stash avant la première écriture de chaque calcul ; les groupes déjà posés sur une scène sont gardés.
 - **Bobine : annuler la dernière création** : supprime le dernier groupe créé par Bobine (ou retire les scènes qu'il a ajoutées à un groupe existant), seulement si personne n'y a touché depuis.
 
-Journal des créations : `creations.json`, dans le dossier du plugin.
+Journal des créations : `creations.json` ; refus : `refus.json` (dossier du plugin, rien dans Stash).
 
 ## Suivi
 - `GET /health` : état, version, nombres (aucun nom).

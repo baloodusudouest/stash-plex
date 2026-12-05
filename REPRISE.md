@@ -9,10 +9,12 @@
 - 0.3.0 : « Scene N » peut créer (volume gardé), versions de deux studios gardées toutes les deux, GEVI lu sur la page d'épisode (mesure seulement). **Jamais lancée sur le vrai Stash** ; premier calcul long (~820 pages GEVI à 1 par seconde, environ 15 à 20 min). Mesure 0.3.0 en vrai : 594 films, « Scene N » 36 justes ; GEVI 0/802 (lien entre apostrophes non reconnu).
 - 0.3.1 : GEVI lu sur la page d'épisode (« Found in this movie: ») puis sur la page du film (titre, numéro de scène) ; motifs vérifiés sur deux vraies pages (un épisode et son film) recopiées par Julien le 05/12. **Jamais lancée sur le vrai Stash** ; premier calcul long (~820 pages d'épisode + une page par film).
 - 0.4.0 : GEVI crée (sûr seulement avec le film entier) ; recherche GEVI des films entiers seuls, scènes retrouvées par adresse ou par acteurs (jamais sûres). **Jamais lancée.** Recherche GEVI : 0.4.1 appelle `shtt` (tableau DataTables de la page de recherche, réponse JSON vue le 05/12 sur un vrai film) ; une réponse non reconnue est gardée dans `gevi-exemple.html`.
-- À faire par Julien : mettre à jour Bobine, relancer le calcul (exemples GEVI à vérifier), recréer le film d'essai (détail dans la note du coffre, BOB-08), compter les appels reçus par stash-plex (hook PlexSync).
-- Étape 3 (page « Regroupements », lots par studio, refus mémorisés) : après cet essai.
+- 0.4.1 mesurée en vrai : 708 films (597 sûrs), 607/851 films entiers trouvés sur GEVI.
+- 0.5.0 = **étape 3** : page « Regroupements » (`/plugin/bobine`, `bobine.js`, `bobine.css`), opérations `lire`, `creer` (scènes et positions choisies), `creer_lot`, `refuser`, `ne_plus_refuser`, `annuler` (numéro) ; refus dans `refus.json`. Essayée seulement dans un navigateur avec un faux Stash (données inventées) : **jamais ouverte dans le vrai Stash** (route, bouton de la barre, `runPluginOperation`, `runPluginTask` avec `args_map` et repli sur l'ancien `args`, `findJob`).
+- À faire par Julien : mettre à jour Bobine, recharger la page de Stash, ouvrir le bouton bobine ; essais BOB-10 à BOB-15 dans la note du coffre ; compter les appels reçus par stash-plex lors d'un lot (hook PlexSync).
+- Pas encore fait : collections Plex depuis les groupes (en pause, choix de Julien).
 - Le module « Part N » de `bobine.py` est une copie de `app/fiche.py` : un test vérifie qu'ils donnent les mêmes résultats ; modifier les deux ensemble.
-- `propositions.json`, `cache.json` et `creations.json` vivent dans le dossier du plugin : une mise à jour par la source pourrait les effacer (jamais vérifié) ; sans `creations.json`, l'annulation n'est plus possible (la sauvegarde de Stash reste).
+- `propositions.json`, `cache.json`, `creations.json` et `refus.json` vivent dans le dossier du plugin : une mise à jour par la source pourrait les effacer (jamais vérifié) ; sans `creations.json`, l'annulation n'est plus possible (la sauvegarde de Stash reste).
 
 ## Essais sur la vraie installation (04/12/2026, soir, 0.1.0)
 - Fournisseur enregistré, bibliothèque d'essai « Stash 2 » (scanner Plex Movie, agent Stash) : fiches servies (titre, studio, genres, rôles), collections posées.

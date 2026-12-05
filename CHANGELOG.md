@@ -1,5 +1,16 @@
 # Changements
 
+## Plugin Bobine 0.5.0 — 05/12/2026 (étape 3 : page « Regroupements »)
+- Mesure 0.4.1 en vrai : 708 films (597 sûrs), 607 films entiers sur 851 trouvés sur GEVI, 129 scènes retrouvées par les acteurs (74 films), 215 scènes au titre sans rapport rangées ; création et annulation d'un film d'essai déjà vérifiées en 0.2.0.
+- **Page « Regroupements »** dans Stash (`/plugin/bobine`, bouton bobine dans la barre du haut ; `bobine.js` et `bobine.css`, React de Stash sans outil de construction) :
+  - propositions rangées par studio (repliées quand il y en a beaucoup), recherche, filtre « sûres seulement » ;
+  - carte par film : scènes avec vignette, durée, date, indice, groupes déjà posés ; case à cocher par scène (doublons possibles décochés), **position modifiable** ; pastilles « sûr », « nouveau groupe » / « compléter », indices, « doublon possible », « série ? », « acteurs : à vérifier » ;
+  - boutons **Créer / Compléter** et **Refuser** ; **Créer les propositions sûres de ce studio** (lot dans la file des tâches de Stash, avec sa progression) ;
+  - onglet **Refusées** (« Ne plus refuser ») et onglet **Créées par Bobine** (lien vers le groupe, **Annuler** une création précise) ;
+  - **Recalculer** lance la tâche de calcul et suit sa progression ; l'état du réglage « Autoriser les écritures » est affiché, les boutons d'écriture sont grisés sans lui ; une seule écriture à la fois.
+- Script : opérations `lire`, `creer` (clé, scènes et positions choisies, vérifiées), `creer_lot` (studio : sûres, ni refusées ni déjà créées ; continue après un échec, s'arrête après 3 erreurs de Stash de suite), `refuser` / `ne_plus_refuser` (`refus.json`, rien n'est écrit dans Stash ; gardés après un recalcul), `annuler` par numéro de création. Les garde-fous de 0.2.0 restent (réglage, sauvegarde, anti-doublon, ajout seulement, journal).
+- Tests : 13 de plus (page sans réseau : choix invalides refusés sans écrire, refus, lot, annulation par numéro) ; page essayée dans un navigateur sur PC et téléphone avec des données inventées (aucune erreur, aucun débordement).
+
 ## Plugin Bobine 0.4.2 — 05/12/2026
 - Mesure 0.4.0 en vrai (51 min) : 634 films, 597 sûrs ; GEVI par les épisodes : 200 épisodes sur 820 avec leur film, 43 films, 90 scènes au titre sans rapport rangées ; **recherche des films entiers : 0 trouvé sur 851, sans erreur**.
 - Recherche GEVI : l'appel `shtt` part avec les en-têtes d'un appel de la page elle-même (`X-Requested-With`, `Referer`, `Accept` JSON) ; nouvelle clé de cache (les absences de 0.4.0 sont ignorées) ; le journal compte les réponses JSON, celles avec au moins un film et les autres ; la première réponse sans film reconnu est gardée dans `gevi-recherche-exemple.txt`.

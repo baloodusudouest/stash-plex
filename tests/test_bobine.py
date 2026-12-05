@@ -453,7 +453,7 @@ class FauxStash(bobine.Connexion):
 
 @pytest.fixture
 def isole(tmp_path, monkeypatch):
-    for nom in ("FICHIER_PROPOSITIONS", "FICHIER_CACHE", "FICHIER_CREATIONS"):
+    for nom in ("FICHIER_PROPOSITIONS", "FICHIER_CACHE", "FICHIER_CREATIONS", "FICHIER_REFUS"):
         monkeypatch.setattr(bobine, nom, str(tmp_path / (nom.split("_")[1].lower() + ".json")))
     monkeypatch.setattr(bobine, "PAUSE_EXTERNE", 0)
     monkeypatch.setattr(bobine.time, "sleep", lambda s: None)
@@ -654,3 +654,135 @@ def test_mutations_seulement_dans_les_constantes_mut():
     for m in re.finditer(r"^(\w+)\s*=\s*[\"']\s*mutation", texte, re.M | re.I):
         assert m.group(1).startswith("MUT_")
     assert len(re.findall(r"[\"']\s*mutation\s*[\w{(]", texte, re.I)) == 4
+
+
+# --- page « Regroupements » (0.5.0) ---------------------------------------------------------------------------
+
+def deux_films(isole, reglages=None):
+    sc = [scene(1, "Voyage Part 1"), scene(2, "Voyage Part 2"), scene(3, "Voyage Part 3"),
+          scene(4, "Autre Part 1"), scene(5, "Autre Part 2"),
+          scene(6, "Plage Episode 1"), scene(7, "Plage Episode 2"),
+          scene(8, "Loin Part 1", STUDIO_B), scene(9, "Loin Part 2", STUDIO_B)]
+    return preparer(isole, sc, reglages=reglages or {"ecritures": True})
+
+
+def test_lire_sans_calcul(isole):
+    r = bobine.tache_lire(FauxStash([]))
+    assert r["propositions"] == [] and r["resume"] is None and r["version"] == bobine.VERSION
+
+
+def test_lire_rend_l_etat_des_ecritures(isole):
+    assert bobine.tache_lire(deux_films(isole))["ecritures"] is True
+    assert bobine.tache_lire(deux_films(isole, {"ecritures": False}))["ecritures"] is False
+
+
+def test_creer_par_cle_avec_scenes_et_positions_choisies(isole):
+    stash = deux_films(isole)
+    r = bobine.tache_creer(stash, {"ecritures": True}, {"cle": "1|voyage",
+                                                          "scenes": '[{"id": "3", "position": 1}, {"id": "1", "position": 5}]'})
+    assert sorted(r["scenes_ajoutees"]) == ["1", "3"] and r["origine"] == "page"
+    gid = r["groupe_id"]
+    assert [g["scene_index"] for g in stash.scenes["3"]["groups"] if g["group"]["id"] == gid] == [1]
+    assert [g["scene_index"] for g in stash.scenes["1"]["groups"] if g["group"]["id"] == gid] == [5]
+    assert stash.scenes["2"]["groups"] == []
+
+
+def test_creer_choix_invalide_refuse_sans_ecrire(isole):
+    stash = deux_films(isole)
+    for choix, motif in (('[{"id": "4", "position": 1}]', "pas dans la proposition"),
+                         ('[{"id": "1", "position": -1}]', "hors limites"),
+                         ('[{"id": "1", "position": "x"}]', "illisible"),
+                         ("[]", "aucune scène"), ("pas du json", "illisible")):
+        with pytest.raises(bobine.Refus, match=motif):
+            bobine.tache_creer(stash, {"ecritures": True}, {"cle": "1|voyage", "scenes": choix})
+    with pytest.raises(bobine.Refus, match="plus dans le dernier calcul"):
+        bobine.tache_creer(stash, {"ecritures": True}, {"cle": "1|inconnu"})
+    assert stash.ecritures == []
+
+
+def test_creee_disparait_de_la_page_puis_revient_si_annulee(isole):
+    stash = deux_films(isole)
+    r = bobine.tache_creer(stash, {"ecritures": True}, {"cle": "1|voyage"})
+    page = bobine.tache_lire(stash)
+    assert "1|voyage" not in {p["cle"] for p in page["propositions"]}
+    assert page["creations"][0]["numero"] == 1 and page["creations"][0]["groupe_id"] == r["groupe_id"]
+    bobine.tache_annuler(stash, {"ecritures": True}, {"numero": 1})
+    assert "1|voyage" in {p["cle"] for p in bobine.tache_lire(stash)["propositions"]}
+
+
+def test_annuler_par_numero(isole):
+    stash = deux_films(isole)
+    a = bobine.tache_creer(stash, {"ecritures": True}, {"cle": "1|voyage"})
+    b = bobine.tache_creer(stash, {"ecritures": True}, {"cle": "1|autre"})
+    bobine.tache_annuler(stash, {"ecritures": True}, {"numero": "1"})          # la plus ancienne, pas la dernière
+    assert a["groupe_id"] not in stash.groupes and b["groupe_id"] in stash.groupes
+    with pytest.raises(bobine.Refus, match="déjà annulée"):
+        bobine.tache_annuler(stash, {"ecritures": True}, {"numero": 1})
+
+
+def test_refuser_et_ne_plus_refuser(isole):
+    stash = deux_films(isole)
+    bobine.tache_refuser({"cle": "1|voyage"})
+    page = bobine.tache_lire(stash)
+    assert "1|voyage" not in {p["cle"] for p in page["propositions"]}
+    assert page["refusees"] == [{"cle": "1|voyage", "titre": "Voyage", "studio": "Studio Alpha",
+                                 "date": page["refusees"][0]["date"], "encore_proposee": True}]
+    assert stash.ecritures == []                                              # un refus n'écrit pas dans Stash
+    bobine.tache_ne_plus_refuser({"cle": "1|voyage"})
+    assert "1|voyage" in {p["cle"] for p in bobine.tache_lire(stash)["propositions"]}
+    with pytest.raises(bobine.Refus):
+        bobine.tache_ne_plus_refuser({"cle": "1|voyage"})
+
+
+def test_refus_garde_apres_recalcul(isole):
+    stash = deux_films(isole)
+    bobine.tache_refuser({"cle": "1|voyage"})
+    bobine.tache_calculer(stash, bobine.Cache())
+    assert "1|voyage" not in {p["cle"] for p in bobine.tache_lire(stash)["propositions"]}
+
+
+def test_lot_seulement_les_sures_du_studio(isole):
+    stash = deux_films(isole)
+    bobine.tache_refuser({"cle": "1|autre"})
+    r = bobine.tache_creer_lot(stash, {"ecritures": True}, {"studio": "1"})
+    # Voyage seul : Autre refusé, Plage « Episode » sans film entier (pas sûr), Loin d'un autre studio.
+    assert [f["titre"] for f in r["faits"]] == ["Voyage"] and r["echecs"] == []
+    assert {g["name"] for g in stash.groupes.values()} == {"Voyage"}
+    assert sum("backupDatabase" in t for t, _ in stash.ecritures) == 1
+    with pytest.raises(bobine.Refus, match="aucune proposition sûre"):
+        bobine.tache_creer_lot(stash, {"ecritures": True}, {"studio": "1"})   # déjà faite
+
+
+def test_lot_refuse_sans_ecritures(isole):
+    stash = deux_films(isole, {"ecritures": False})
+    with pytest.raises(bobine.Refus, match="Autoriser les écritures"):
+        bobine.tache_creer_lot(stash, {}, {"studio": "1"})
+    assert stash.ecritures == []
+
+
+def test_lot_continue_apres_un_echec(isole, monkeypatch):
+    sc = [scene(1, "Voyage Part 1"), scene(2, "Voyage Part 2"), scene(3, "Autre Part 1"), scene(4, "Autre Part 2")]
+    stash = preparer(isole, sc)
+    vraie = bobine.creer_proposition
+
+    def parfois(stash_, p, scenes, origine):
+        if p["titre"] == "Autre":
+            raise bobine.Injoignable("délai dépassé")
+        return vraie(stash_, p, scenes, origine)
+    monkeypatch.setattr(bobine, "creer_proposition", parfois)
+    r = bobine.tache_creer_lot(stash, {"ecritures": True}, {"studio": "1"})
+    assert [f["titre"] for f in r["faits"]] == ["Voyage"] and r["echecs"][0]["titre"] == "Autre"
+
+
+def test_principal_modes_de_la_page(isole):
+    deux_films(isole)
+    assert "propositions" in bobine.principal({"args": {"mode": "lire"}})["output"]
+    assert "refusé" in bobine.principal({"args": {"mode": "refuser", "cle": "1|voyage"}})["output"]["message"]
+    assert "error" in bobine.principal({"args": {"mode": "ne_plus_refuser", "cle": "1|absent"}})
+
+
+def test_interface_declaree_dans_le_yml():
+    yml = (CHEMIN.parent / "Bobine.yml").read_text()
+    assert "bobine.js" in yml and "bobine.css" in yml
+    assert (CHEMIN.parent / "bobine.js").exists() and (CHEMIN.parent / "bobine.css").exists()
+    assert f"version: {bobine.VERSION}" in yml

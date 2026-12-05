@@ -1,11 +1,11 @@
 """Bobine : propose de ranger en Groupes de Stash les scènes d'un même film.
 
-Version 0.4.0 (étape 2) :
-  - tâche « calculer (à blanc) » : lit Stash, écrit `propositions.json` et un résumé dans le journal, sans rien
-    écrire dans Stash ;
-  - tâche « créer le film de l'essai » : crée UN groupe (ou complète un groupe existant) pour le film dont le titre
-    est dans le réglage « Film à créer (essai) », seulement si « Autoriser les écritures » est coché ;
-  - tâche « annuler la dernière création » : défait la dernière création de Bobine si personne n'y a touché.
+Version 0.5.0 (étape 3) :
+  - page « Regroupements » dans Stash (bobine.js) : propositions rangées par studio, création d'un film (scènes et
+    positions choisies), création des propositions sûres d'un studio en un lot, refus mémorisés, annulation ;
+  - opérations appelées par la page (runPluginOperation / runPluginTask, argument « mode ») : lire, calculer,
+    creer (cle, scenes), creer_lot (studio), refuser (cle), ne_plus_refuser (cle), annuler (numero) ;
+  - tâches de Stash gardées : « calculer (à blanc) », « créer le film de l'essai », « annuler la dernière création ».
 
 Indices :
   - « Part N » / « Episode N » + même studio ............................ peut créer
@@ -20,7 +20,7 @@ Indices :
 Garde-fous des écritures : réglage « Autoriser les écritures » faux par défaut ; sauvegarde de la base de Stash
 (backupDatabase) avant la première écriture de chaque calcul ; revérification anti-doublon juste avant la création ;
 ajout seulement (les groupes déjà posés sur une scène sont gardés) ; journal `creations.json` ; annulation limitée
-à ce que Bobine a créé et que personne n'a modifié.
+à ce que Bobine a créé et que personne n'a modifié. Les refus (`refus.json`) ne touchent pas Stash.
 
 Bibliothèque standard seule (le script tourne dans le conteneur de Stash, comme PlexSync 2).
 Stash lance le script avec, sur l'entrée standard, un JSON : {"server_connection": {...}, "args": {...}}.
@@ -40,12 +40,13 @@ import urllib.parse
 import urllib.request
 from datetime import datetime, timezone
 
-VERSION = "0.4.2"
+VERSION = "0.5.0"
 ID_PLUGIN = "Bobine"
 DOSSIER = os.path.dirname(os.path.abspath(__file__))
 FICHIER_PROPOSITIONS = os.path.join(DOSSIER, "propositions.json")
 FICHIER_CACHE = os.path.join(DOSSIER, "cache.json")
 FICHIER_CREATIONS = os.path.join(DOSSIER, "creations.json")
+FICHIER_REFUS = os.path.join(DOSSIER, "refus.json")
 
 SEUIL_ABANDON = 30            # moins de 30 films : pas de page (choix de Julien, porte 2)
 NB_EXEMPLES = 30
@@ -829,7 +830,7 @@ def ecrire_resume(resume: dict, propositions: list[dict]) -> None:
 
 
 # ---------------------------------------------------------------------------------------------------------
-# Écritures (étape 2)
+# Écritures (étapes 2 et 3)
 
 
 def duree_en_secondes(texte: str | None) -> int | None:
@@ -846,6 +847,38 @@ def duree_en_secondes(texte: str | None) -> int | None:
     return total if len(morceaux) > 1 else total * 60
 
 
+def maintenant() -> str:
+    return datetime.now(timezone.utc).isoformat(timespec="seconds")
+
+
+def lire_calcul() -> dict:
+    donnees = lire_json(FICHIER_PROPOSITIONS, None)
+    if not donnees or "propositions" not in donnees:
+        raise Refus("aucun calcul : lancer d'abord « Bobine : calculer (à blanc) » (ou « Recalculer » sur la page)")
+    return donnees
+
+
+def lire_refus() -> dict:
+    """Refus mémorisés : clé de proposition → {titre, studio, date}."""
+    refus = lire_json(FICHIER_REFUS, {})
+    return refus if isinstance(refus, dict) else {}
+
+
+def lire_creations() -> list[dict]:
+    """Journal des créations, chaque entrée numérotée (1, 2, …) dans l'ordre où elle a été faite."""
+    creations = lire_json(FICHIER_CREATIONS, [])
+    if not isinstance(creations, list):
+        return []
+    for i, c in enumerate(creations):
+        c.setdefault("numero", i + 1)
+    return creations
+
+
+def cles_creees(creations: list[dict]) -> set[str]:
+    """Propositions déjà créées ou complétées par Bobine (et pas annulées) depuis le dernier calcul."""
+    return {c["cle"] for c in creations if c.get("cle") and not c.get("annulee")}
+
+
 def choisir_proposition(propositions: list[dict], titre: str) -> dict:
     """La proposition dont le titre (ou la clé) correspond au réglage « Film à créer (essai) »."""
     voulu = normaliser(titre)
@@ -858,6 +891,47 @@ def choisir_proposition(propositions: list[dict], titre: str) -> dict:
         raise Refus(f"« {titre} » correspond à {len(trouves)} propositions (studios "
                     f"{', '.join(p['studio']['name'] for p in trouves)}) : mettre la clé, ex. « {trouves[0]['cle']} »")
     return trouves[0]
+
+
+def proposition_par_cle(propositions: list[dict], cle: str) -> dict:
+    p = next((p for p in propositions if p["cle"] == cle), None)
+    if not p:
+        raise Refus("cette proposition n'est plus dans le dernier calcul : recharger la page (ou recalculer)")
+    return p
+
+
+def choisir_scenes(p: dict, choix=None) -> list[dict]:
+    """Scènes à mettre dans le groupe. Sans choix : toutes sauf les doublons possibles, à leur position calculée.
+    Avec un choix (liste, ou texte JSON, de {id, position}) : seulement ces scènes, qui doivent appartenir à la
+    proposition, à la position donnée (0 à 999)."""
+    if choix is None or choix == "":
+        return [sc for sc in p["scenes"] if not sc.get("doublon")]
+    if isinstance(choix, str):
+        try:
+            choix = json.loads(choix)
+        except ValueError:
+            raise Refus("choix de scènes illisible") from None
+    if not isinstance(choix, list):
+        raise Refus("choix de scènes illisible")
+    par_id = {str(sc["id"]): sc for sc in p["scenes"]}
+    retenues, vues = [], set()
+    for c in choix:
+        sid = str((c or {}).get("id") or "")
+        if sid not in par_id:
+            raise Refus(f"la scène {sid or '?'} n'est pas dans la proposition « {p['titre']} »")
+        if sid in vues:
+            continue
+        try:
+            position = int(c.get("position"))
+        except (TypeError, ValueError):
+            raise Refus(f"position illisible pour la scène {sid}") from None
+        if not 0 <= position <= 999:
+            raise Refus(f"position hors limites (0 à 999) pour la scène {sid}")
+        retenues.append({**par_id[sid], "position": position})
+        vues.add(sid)
+    if not retenues:
+        raise Refus("aucune scène choisie")
+    return retenues
 
 
 def ajouter_scenes(stash: Connexion, groupe_id: str, scenes: list[dict]) -> list[str]:
@@ -876,23 +950,18 @@ def ajouter_scenes(stash: Connexion, groupe_id: str, scenes: list[dict]) -> list
     return ajoutees
 
 
-def tache_creer(stash: Connexion, reglages: dict) -> dict:
-    stash.ecritures_autorisees = bool(reglages.get("ecritures"))
-    donnees = lire_json(FICHIER_PROPOSITIONS, None)
-    if not donnees:
-        raise Refus("aucun calcul : lancer d'abord « Bobine : calculer (à blanc) »")
-    p = choisir_proposition(donnees["propositions"], str(reglages.get("essai") or ""))
-    scenes = [sc for sc in p["scenes"] if not sc.get("doublon")]
-    if not stash.ecritures_autorisees:
-        raise Refus("« Autoriser les écritures » n'est pas coché dans les réglages de Bobine")
+def sauvegarder_si_besoin(stash: Connexion, donnees: dict) -> None:
+    """Sauvegarde de la base de Stash avant la première écriture de ce calcul."""
+    if donnees["resume"].get("sauvegarde_faite"):
+        return
+    chemin = stash.ecrire(MUT_SAUVEGARDE).get("backupDatabase")
+    journal("i", f"Bobine : sauvegarde de Stash faite ({chemin or 'dossier des sauvegardes'})")
+    donnees["resume"]["sauvegarde_faite"] = True
+    ecrire_json(FICHIER_PROPOSITIONS, donnees, indent=1)
 
-    # Sauvegarde de la base de Stash avant la première écriture de ce calcul.
-    if not donnees["resume"].get("sauvegarde_faite"):
-        chemin = stash.ecrire(MUT_SAUVEGARDE).get("backupDatabase")
-        journal("i", f"Bobine : sauvegarde de Stash faite ({chemin or 'dossier des sauvegardes'})")
-        donnees["resume"]["sauvegarde_faite"] = True
-        ecrire_json(FICHIER_PROPOSITIONS, donnees, indent=1)
 
+def creer_proposition(stash: Connexion, p: dict, scenes: list[dict], origine: str) -> dict:
+    """Crée le groupe de la proposition (ou complète le groupe du même nom) avec ces scènes ; note la création."""
     # Anti-doublon : juste avant de créer, un groupe du même nom (même studio ou sans studio) existe-t-il ?
     existants = stash.requete(REQ_GROUPES_NOM, {"n": p["titre"]}).get("findGroups", {}).get("groups") or []
     if p["mode"] == "completer" and p.get("groupe_existant"):
@@ -904,13 +973,12 @@ def tache_creer(stash: Connexion, reglages: dict) -> dict:
     if meme:
         groupe = meme[0]
         ajoutees = ajouter_scenes(stash, groupe["id"], scenes)
-        entree = {"groupe_id": str(groupe["id"]), "nom": groupe["name"], "cree": False, "cle": p["cle"],
-                  "scenes_ajoutees": ajoutees}
+        entree = {"groupe_id": str(groupe["id"]), "nom": groupe["name"], "cree": False, "scenes_ajoutees": ajoutees}
         message = f"groupe « {groupe['name']} » ({groupe['id']}) complété : {len(ajoutees)} scènes ajoutées"
     else:
         entree_groupe = {"name": p["titre"], "studio_id": p["studio"]["id"] or None}
         entier = next((sc for sc in scenes if sc.get("film_entier")), None)
-        date = (entier or {}).get("date") or next((sc["date"] for sc in scenes if sc["date"]), "")
+        date = (entier or {}).get("date") or next((sc["date"] for sc in scenes if sc.get("date")), "")
         if date:
             entree_groupe["date"] = date
         if entier:
@@ -937,21 +1005,115 @@ def tache_creer(stash: Connexion, reglages: dict) -> dict:
             raise Injoignable("Stash n'a pas rendu le groupe créé")
         ajoutees = ajouter_scenes(stash, groupe["id"], scenes)
         entree = {"groupe_id": str(groupe["id"]), "nom": groupe.get("name") or p["titre"], "cree": True,
-                  "cle": p["cle"], "scenes_ajoutees": ajoutees}
+                  "scenes_ajoutees": ajoutees}
         message = f"groupe « {entree['nom']} » ({groupe['id']}) créé : {len(ajoutees)} scènes"
 
-    entree["date"] = datetime.now(timezone.utc).isoformat(timespec="seconds")
-    creations = lire_json(FICHIER_CREATIONS, [])
+    creations = lire_creations()
+    entree.update({"cle": p["cle"], "studio": p["studio"].get("name") or "", "origine": origine,
+                   "date": maintenant(), "numero": max([c["numero"] for c in creations] + [0]) + 1})
     creations.append(entree)
     ecrire_json(FICHIER_CREATIONS, creations, indent=1)
     journal("i", f"Bobine : {message}")
     return {"message": message, **entree}
 
 
-def tache_annuler(stash: Connexion, reglages: dict) -> dict:
+def tache_creer(stash: Connexion, reglages: dict, args: dict | None = None) -> dict:
+    """Un film : celui de la clé `cle` (page) ou celui du réglage « Film à créer (essai) » (tâche)."""
+    args = args or {}
     stash.ecritures_autorisees = bool(reglages.get("ecritures"))
-    creations = lire_json(FICHIER_CREATIONS, [])
+    donnees = lire_calcul()
+    if args.get("cle"):
+        p = proposition_par_cle(donnees["propositions"], str(args["cle"]))
+    else:
+        p = choisir_proposition(donnees["propositions"], str(reglages.get("essai") or ""))
+    scenes = choisir_scenes(p, args.get("scenes"))
+    if not stash.ecritures_autorisees:
+        raise Refus("« Autoriser les écritures » n'est pas coché dans les réglages de Bobine")
+    sauvegarder_si_besoin(stash, donnees)
+    return creer_proposition(stash, p, scenes, "page" if args.get("cle") else "essai")
+
+
+def tache_creer_lot(stash: Connexion, reglages: dict, args: dict) -> dict:
+    """Toutes les propositions sûres d'un studio, sauf les refusées et celles déjà créées."""
+    stash.ecritures_autorisees = bool(reglages.get("ecritures"))
+    studio = str(args.get("studio") or "")
+    if not studio:
+        raise Refus("studio manquant")
+    donnees = lire_calcul()
+    refus, faites = lire_refus(), cles_creees(lire_creations())
+    lot = [p for p in donnees["propositions"] if str(p["studio"]["id"]) == studio and p["sure"]
+           and p["cle"] not in refus and p["cle"] not in faites]
+    if not lot:
+        raise Refus("aucune proposition sûre à créer pour ce studio")
+    if not stash.ecritures_autorisees:
+        raise Refus("« Autoriser les écritures » n'est pas coché dans les réglages de Bobine")
+    nom = lot[0]["studio"].get("name") or studio
+    journal("i", f"Bobine : lot « {nom} » — {len(lot)} propositions sûres")
+    sauvegarder_si_besoin(stash, donnees)
+    faits, echecs, pannes = [], [], 0
+    for i, p in enumerate(lot):
+        try:
+            r = creer_proposition(stash, p, choisir_scenes(p), "lot")
+            faits.append({"titre": p["titre"], "groupe_id": r["groupe_id"], "cree": r["cree"],
+                          "scenes": len(r["scenes_ajoutees"])})
+            pannes = 0
+        except Refus as e:
+            echecs.append({"titre": p["titre"], "raison": str(e)})
+        except Injoignable as e:
+            echecs.append({"titre": p["titre"], "raison": f"Stash injoignable : {e}"})
+            pannes += 1
+            if pannes >= 3:
+                journal("e", "Bobine : lot arrêté après 3 erreurs de Stash de suite")
+                break
+        progression((i + 1) / len(lot))
+    message = (f"lot « {nom} » : {len(faits)} films créés ou complétés"
+               + (f", {len(echecs)} en échec" if echecs else ""))
+    for e in echecs:
+        journal("w", f"Bobine : lot — « {e['titre']} » : {e['raison']}")
+    journal("i", f"Bobine : {message}")
+    return {"message": message, "faits": faits, "echecs": echecs}
+
+
+def tache_refuser(args: dict) -> dict:
+    """Mémorise un refus (dans le dossier du plugin, rien n'est écrit dans Stash)."""
+    cle = str(args.get("cle") or "")
+    if not cle:
+        raise Refus("proposition manquante")
+    donnees = lire_json(FICHIER_PROPOSITIONS, None) or {}
+    p = next((p for p in donnees.get("propositions") or [] if p["cle"] == cle), None)
+    refus = lire_refus()
+    refus[cle] = {"titre": (p or {}).get("titre") or str(args.get("titre") or cle.split("|", 1)[-1]),
+                  "studio": ((p or {}).get("studio") or {}).get("name") or "", "date": maintenant()}
+    ecrire_json(FICHIER_REFUS, refus, indent=1)
+    journal("i", f"Bobine : « {refus[cle]['titre']} » refusé (ne sera plus proposé)")
+    return {"message": f"« {refus[cle]['titre']} » refusé"}
+
+
+def tache_ne_plus_refuser(args: dict) -> dict:
+    cle = str(args.get("cle") or "")
+    refus = lire_refus()
+    if cle not in refus:
+        raise Refus("ce film n'est pas dans les refus")
+    titre = refus.pop(cle)["titre"]
+    ecrire_json(FICHIER_REFUS, refus, indent=1)
+    journal("i", f"Bobine : « {titre} » de nouveau proposé")
+    return {"message": f"« {titre} » de nouveau proposé"}
+
+
+def tache_annuler(stash: Connexion, reglages: dict, args: dict | None = None) -> dict:
+    """Défait une création (`numero`, depuis la page) ou la dernière (tâche), si personne n'y a touché."""
+    args = args or {}
+    stash.ecritures_autorisees = bool(reglages.get("ecritures"))
+    creations = lire_creations()
     restantes = [c for c in creations if not c.get("annulee")]
+    if args.get("numero") not in (None, ""):
+        try:
+            numero = int(args["numero"])
+        except (TypeError, ValueError):
+            raise Refus("numéro de création illisible") from None
+        restantes = [c for c in restantes if c["numero"] == numero]
+        if not restantes:
+            raise Refus("cette création n'existe pas ou est déjà annulée")
     if not restantes:
         raise Refus("rien à annuler")
     c = restantes[-1]
@@ -976,25 +1138,52 @@ def tache_annuler(stash: Connexion, reglages: dict) -> dict:
                      for g in actuelle.get("groups") or [] if g.get("group") and str(g["group"]["id"]) != c["groupe_id"]]
             stash.ecrire(MUT_SCENE, {"i": {"id": sid, "groups": liste}})
         message = f"{len(c['scenes_ajoutees'])} scènes retirées du groupe « {c['nom']} » ({c['groupe_id']})"
-    c["annulee"] = datetime.now(timezone.utc).isoformat(timespec="seconds")
+    c["annulee"] = maintenant()
     ecrire_json(FICHIER_CREATIONS, creations, indent=1)
     journal("i", f"Bobine : annulation — {message}")
     return {"message": message}
+
+
+def tache_lire(stash: Connexion) -> dict:
+    """Ce qu'affiche la page : dernier calcul sans les refusées ni les déjà créées, refus, créations, réglage."""
+    donnees = lire_json(FICHIER_PROPOSITIONS, None) or {}
+    propositions = donnees.get("propositions") or []
+    refus, creations = lire_refus(), lire_creations()
+    faites = cles_creees(creations)
+    cles = {p["cle"] for p in propositions}
+    return {
+        "version": VERSION,
+        "ecritures": bool(lire_reglages(stash).get("ecritures")),
+        "resume": donnees.get("resume"),
+        "propositions": [p for p in propositions if p["cle"] not in refus and p["cle"] not in faites],
+        "refusees": sorted(({"cle": k, **v, "encore_proposee": k in cles} for k, v in refus.items()),
+                           key=lambda r: (r.get("studio") or "", r.get("titre") or "")),
+        "creations": list(reversed(creations))[:300],
+    }
 
 
 # ---------------------------------------------------------------------------------------------------------
 
 
 def principal(entree: dict) -> dict:
-    mode = (entree.get("args") or {}).get("mode") or "calculer"
+    args = entree.get("args") or {}
+    mode = args.get("mode") or "calculer"
     stash = Connexion(entree.get("server_connection") or {})
     try:
         if mode == "calculer":
             return {"output": tache_calculer(stash)}
+        if mode == "lire":
+            return {"output": tache_lire(stash)}
         if mode == "creer":
-            return {"output": tache_creer(stash, lire_reglages(stash))}
+            return {"output": tache_creer(stash, lire_reglages(stash), args)}
+        if mode == "creer_lot":
+            return {"output": tache_creer_lot(stash, lire_reglages(stash), args)}
+        if mode == "refuser":
+            return {"output": tache_refuser(args)}
+        if mode == "ne_plus_refuser":
+            return {"output": tache_ne_plus_refuser(args)}
         if mode == "annuler":
-            return {"output": tache_annuler(stash, lire_reglages(stash))}
+            return {"output": tache_annuler(stash, lire_reglages(stash), args)}
     except Refus as e:
         journal("w", f"Bobine : refusé — {e}")
         return {"error": str(e)}

@@ -43,8 +43,8 @@ jobs:
             "Prévient stash-plex quand une scène change ; stash-plex demande à Plex de relire sa fiche. N'écrit rien dans Stash." \
             PlexSync.yml PlexSync.py
           paquet Bobine "Bobine" \
-            "Propose de ranger en Groupes les scènes d'un même film (Part N, fiche IAFD), film entier en tête : calcul à blanc, création d'un film d'essai, annulation. Écritures désactivées par défaut." \
-            Bobine.yml bobine.py
+            "Propose de ranger en Groupes les scènes d'un même film (Part N, Scene N, GEVI, fiche IAFD), film entier en tête, avec une page Regroupements pour créer, refuser ou annuler. Écritures désactivées par défaut." \
+            Bobine.yml bobine.py bobine.js bobine.css
           cat sortie/index.yml
           python3 -c "import yaml; d=yaml.safe_load(open('sortie/index.yml')); assert [p['id'] for p in d]==['PlexSync','Bobine']"
       - name: Branche index

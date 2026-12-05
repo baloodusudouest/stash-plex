@@ -1,15 +1,20 @@
 name: Bobine
-description: Propose de ranger en Groupes les scènes d'un même film (« Part N », fiche IAFD), film entier en tête. 0.4.2 = calcul à blanc, création d'un film d'essai, annulation.
-version: 0.4.2
+description: Propose de ranger en Groupes les scènes d'un même film (« Part N », « Scene N », GEVI, fiche IAFD), film entier en tête. Page « Regroupements » (bouton bobine dans la barre de Stash) pour créer, refuser ou annuler.
+version: 0.5.0
 url: https://github.com/baloodusudouest/stash-plex
 exec:
   - python3
   - "{pluginDir}/bobine.py"
 interface: raw
+ui:
+  javascript:
+    - bobine.js
+  css:
+    - bobine.css
 settings:
   ecritures:
     displayName: Autoriser les écritures
-    description: Décoché, Bobine ne fait que calculer. Coché, les tâches « créer » et « annuler » peuvent écrire dans Stash (sauvegarde de la base avant la première écriture).
+    description: Décoché, Bobine ne fait que calculer. Coché, la page « Regroupements » et les tâches « créer » et « annuler » peuvent écrire dans Stash (sauvegarde de la base avant la première écriture).
     type: BOOLEAN
   essai:
     displayName: Film à créer (essai)

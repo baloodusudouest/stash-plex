@@ -22,3 +22,5 @@ jobs:
           python -m py_compile plugin/PlexSync/PlexSync.py plugin/Bobine/bobine.py
           python -m venv /tmp/nu
           /tmp/nu/bin/python -I -c "import importlib.util as u; s=u.spec_from_file_location('b','plugin/Bobine/bobine.py'); m=u.module_from_spec(s); s.loader.exec_module(m)"
+      - name: Page Bobine lisible par le navigateur
+        run: node --check plugin/Bobine/bobine.js
