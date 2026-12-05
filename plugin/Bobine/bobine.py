@@ -40,7 +40,7 @@ import urllib.parse
 import urllib.request
 from datetime import datetime, timezone
 
-VERSION = "0.4.0"
+VERSION = "0.4.1"
 ID_PLUGIN = "Bobine"
 DOSSIER = os.path.dirname(os.path.abspath(__file__))
 FICHIER_PROPOSITIONS = os.path.join(DOSSIER, "propositions.json")
@@ -561,23 +561,39 @@ def fiche_gevi(cache: Cache, video: str, etat: dict, lire=None) -> dict | None:
     return lire_page(cache, f"gevi-film3:{video}", f"{GEVI}video/{video}", etat, fiche_film, lire)
 
 
-def recherche_gevi(cache: Cache, titre: str, etat: dict, lire=None) -> str | None:
-    """Numéro du film GEVI dont le titre est exactement celui du film entier (recherche « movie titles »)."""
+def recherche_gevi(cache: Cache, titre: str, etat: dict, lire=None, studio: str = "") -> str | None:
+    """Numéro du film GEVI dont le titre est exactement celui du film entier. La page de recherche de GEVI remplit
+    son tableau par un appel séparé (« shtt », tableau DataTables côté serveur, vu le 05/12/2026) : Bobine appelle
+    directement cette adresse, recherche « movie titles » « starting with ». Réponse JSON : chaque ligne porte le
+    lien du film (colonne 1) et celui du studio (colonne 3)."""
     requete = " ".join(re.sub(r"[^\w]+", " ", MOTIF_ANNEE.sub(" ", titre)).split())
     if len(requete) < 3:
         return None
     voulu = normaliser(titre)
+    parametres = {"draw": "1", "start": "0", "length": "50", "search[value]": requete, "search[regex]": "false",
+                  "columns[1][data]": "1", "columns[1][name]": "title",
+                  "columns[1][search][value]": "starting with"}
+    url = f"{GEVI}shtt?{urllib.parse.urlencode(parametres)}"
 
-    def analyser(html: str) -> str:
-        # Titre identique (une précision finale entre parenthèses, studio ou année, est ignorée) ; plusieurs films
-        # différents du même titre : trop douteux, aucun.
-        trouves = {video for video, nom in MOTIF_RESULTAT_GEVI.findall(html)
-                   if normaliser(re.sub(r"\([^)]*\)\s*$", "", nom)) == voulu}
-        return trouves.pop() if len(trouves) == 1 else ""
-    lecteur = (lambda u: (lire or page_gevi)(u)) if lire else (
-        lambda u: page_gevi(u, donnees={"type": "t", "where": "b", "query": requete}))
-    return lire_page(cache, f"gevi-recherche:{voulu}", f"{GEVI}search?t={urllib.parse.quote(requete)}",
-                     etat, analyser, lecteur)
+    def analyser(texte: str) -> str:
+        try:
+            lignes = json.loads(texte).get("data") or []
+        except (ValueError, AttributeError):
+            lignes = [[0, texte, "", ""]]
+        trouves = {}
+        for ligne in lignes:
+            cellules = [str(c or "") for c in ligne]
+            for video, nom in MOTIF_RESULTAT_GEVI.findall(cellules[1] if len(cellules) > 1 else ""):
+                # Titre identique ; une précision finale entre parenthèses (studio, année) est ignorée.
+                if normaliser(re.sub(r"\([^)]*\)\s*$", "", nom)) == voulu:
+                    societe = re.sub(r"<[^>]+>", " ", cellules[3]) if len(cellules) > 3 else ""
+                    trouves[video] = normaliser(societe)
+        if len(trouves) > 1 and studio:
+            # Plusieurs films du même titre : celui du studio du film entier, s'il est seul.
+            meme = {v for v, s in trouves.items() if s and (normaliser(studio) in s or s in normaliser(studio))}
+            trouves = {v: trouves[v] for v in meme}
+        return next(iter(trouves)) if len(trouves) == 1 else ""
+    return lire_page(cache, f"gevi-recherche2:{voulu}", url, etat, analyser, lire)
 
 
 def film_gevi(cache: Cache, url: str, etat: dict, lire=None) -> dict | None:
@@ -628,7 +644,8 @@ def chercher_films_entiers(scenes: list[dict], propositions: list[dict], corresp
     res = {"films_entiers_seuls": len(seuls), "trouves_sur_gevi": 0, "par_adresse": 0, "par_acteurs": 0,
            "exemples": []}
     for i, entier in enumerate(seuls):
-        video = recherche_gevi(cache, entier.get("title") or "", etat, lire)
+        video = recherche_gevi(cache, entier.get("title") or "", etat, lire,
+                               (entier.get("studio") or {}).get("name") or "")
         fiche = fiche_gevi(cache, video, etat, lire) if video else None
         progression(0.9 + 0.08 * (i + 1) / max(1, len(seuls)))
         if not fiche:

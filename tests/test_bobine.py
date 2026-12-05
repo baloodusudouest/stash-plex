@@ -1,4 +1,4 @@
-"""Bobine 0.4.0 : règles de titre, propositions, mesures, écritures et garde-fous. Sans réseau.
+"""Bobine 0.4.1 : règles de titre, propositions, mesures, écritures et garde-fous. Sans réseau.
 
 Titres, studios et identifiants inventés (dépôt public)."""
 
@@ -292,7 +292,10 @@ def test_gevi_acteurs_jamais_sur():
     assert not p[0]["sure"]
 
 
-PAGE_RECHERCHE = """<div><a href='video/400'>Démolis-moi! 2</a></div><a href='video/501'><b>Démolis-moi! (Studio Inventé)</b></a>"""
+# Réponse de « shtt » (forme vue le 05/12/2026), titres inventés.
+PAGE_RECHERCHE = json.dumps({"draw": 1, "recordsTotal": 72980, "recordsFiltered": 2, "data": [
+    [0, "<a href='/video/400'>Démolis-moi! 2</a>", "2020", "<a href='company/1'>Studio Alpha</a>", None, "", "", "x"],
+    [1, "<a href='/video/501'>Démolis-moi!</a>", "2021", "<a href='company/1'>Studio Alpha</a>", None, "", "", "x"]]})
 
 PAGE_FILM_2 = """<title>Démolis-moi!: Gay Erotic Video Index</title>
 <span> Scene 1:</span><a href='performer/1'><span>Ana Uno</span></a>Ab, <a href='performer/2'><span>Beto Dos</span></a>At
@@ -301,12 +304,15 @@ PAGE_FILM_2 = """<title>Démolis-moi!: Gay Erotic Video Index</title>
 <span> Scene 3:</span><a href='performer/5'><span>Eli Cinco</span></a>, <a href='performer/6'><span>Fabio Seis</span></a>"""
 
 
-def test_recherche_ambigue(tmp_path, monkeypatch):
+def test_recherche_ambigue_et_studio(tmp_path, monkeypatch):
     monkeypatch.setattr(bobine.time, "sleep", lambda s: None)
     monkeypatch.setattr(bobine, "FICHIER_EXEMPLE_GEVI", str(tmp_path / "ex.html"))
-    page = "<a href='video/1'>Film</a><a href='video/2'>Film (2010)</a>"
-    assert bobine.recherche_gevi(bobine.Cache(str(tmp_path / "c.json")), "Film", {"appels": 0, "erreurs": 0},
-                                 lambda u: page) is None
+    page = json.dumps({"data": [[0, "<a href='/video/1'>Film</a>", "", "<a href='company/1'>Studio Un</a>"],
+                                [1, "<a href='/video/2'>Film (2010)</a>", "", "<a href='company/2'>Studio Deux</a>"]]})
+    etat = {"appels": 0, "erreurs": 0}
+    assert bobine.recherche_gevi(bobine.Cache(str(tmp_path / "a.json")), "Film", etat, lambda u: page) is None
+    assert bobine.recherche_gevi(bobine.Cache(str(tmp_path / "b.json")), "Film", etat, lambda u: page,
+                                 "Studio Deux") == "2"
 
 
 def test_chercher_films_entiers(tmp_path, monkeypatch):
@@ -319,11 +325,14 @@ def test_chercher_films_entiers(tmp_path, monkeypatch):
           scene(3, "Autre studio", STUDIO_B, acteurs=["Ciro Tres", "Dani Cuatro"]),     # autre studio : ignorée
           scene(4, "Ambigu 1", acteurs=["Eli Cinco", "Fabio Seis"]),                   # deux candidats : aucun
           scene(5, "Ambigu 2", acteurs=["Eli Cinco", "Fabio Seis"])]
-    pages = {"search": PAGE_RECHERCHE, "video/501": PAGE_FILM_2}
+    pages = {"shtt": PAGE_RECHERCHE, "video/501": PAGE_FILM_2}
 
     def lire(url):
         cle = url.replace("https://gayeroticvideoindex.com/", "")
-        return pages["search" if cle.startswith("search") else cle]
+        if cle.startswith("shtt"):
+            assert "starting+with" in cle and "D%C3%A9molis+moi" in cle
+            return pages["shtt"]
+        return pages[cle]
     corr = {}
     r = bobine.chercher_films_entiers(sc, [], corr, bobine.Cache(str(tmp_path / "c.json")),
                                       {"appels": 0, "erreurs": 0}, lire)

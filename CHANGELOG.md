@@ -1,5 +1,8 @@
 # Changements
 
+## Plugin Bobine 0.4.1 — 05/12/2026
+- Recherche GEVI corrigée d'après la vraie page envoyée par Julien : la page « search » ne contient pas les résultats, son tableau est rempli par un appel séparé (`shtt`, DataTables côté serveur). Bobine appelle directement `shtt` (« movie titles », « starting with »), lit la réponse JSON (lien du film en colonne 1, studio en colonne 3) ; plusieurs films du même titre : celui du studio du film entier s'il est seul, sinon aucun. Forme de la réponse vérifiée sur « Film Essai » (film 12345).
+
 ## Plugin Bobine 0.4.0 — 05/12/2026
 - Demande de Julien : pour les films entiers du dossier `movies/`, retrouver par GEVI les scènes au **titre sans rapport** avec le film (« Untel Impales Untel » dans « Titre du film »). Choix :
   - **GEVI peut créer** : chaque scène liée à une page d'épisode GEVI rejoint le film de cet épisode, à son numéro de scène ; proposition **sûre seulement avec le film entier**, sinon « pas sûre » ;
