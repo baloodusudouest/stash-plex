@@ -11,7 +11,7 @@ from collections import deque
 from PIL import Image
 
 from .affiche import VERSION as VERSION_AFFICHE
-from .affiche import affiche, version_affiche
+from .affiche import affiche, pochette_reseau, pochette_site, version_affiche
 from .config import Reglages
 from .fiche import adresse_iafd, collections, normaliser, numero_partie, titre_de_base
 from .jaquettes import Jaquettes
@@ -54,6 +54,8 @@ class Travaux:
         self.ordres: dict[str, tuple[str, str]] = {}         # clé → (section, titre) des collections à ordonner
         self.portraits: dict[str, tuple[str, str, dict]] = {}  # clé → (section, titre, performer) à illustrer
         self.portraits_faits: set[str] = set()
+        self.studios: dict[str, tuple[str, str, str, dict]] = {}   # clé → (section, titre, « site » | « reseau », studio)
+        self.studios_faits: set[str] = set()
         self.en_attente: dict[tuple[str, str], tuple[float, int]] = {}   # (nature, scène) → (échéance, essai)
         self.affiches_envoyees: dict[str, str] = {}                      # scène → capture déjà envoyée
         self._verrou = threading.Lock()
@@ -112,6 +114,8 @@ class Travaux:
                     self._ordonner(sid, essai)
                 elif nature == "portrait":
                     self._portrait(sid, essai)
+                elif nature == "studio":
+                    self._pochette_studio(sid, essai)
                 else:
                     self._poser(sid, essai)
             except Exception as e:   # une scène en échec ne bloque pas les autres
@@ -140,6 +144,17 @@ class Travaux:
         film = self._film(scene) if self.reglages.films else None   # regroupement des films : en pause par défaut
         self.plex.poser_collections(sid, collections(scene, self.reglages, perf, tags, film))
         section_scene = self.plex.element(sid, reconstruire=False)[1]
+        studio = scene.get("studio") or {}
+        if studio.get("id") and studio.get("name"):     # pochettes des collections Site et Studio (réseau)
+            parent = studio.get("parent_studio") or {}
+            reseau = parent if parent.get("id") else studio
+            for genre, titre_s, st in (("site", self.reglages.prefixe_site + studio["name"], studio),
+                                       ("reseau", self.reglages.prefixe_studio + (reseau.get("name") or ""), reseau)):
+                cle_s = normaliser(titre_s)
+                if cle_s not in self.studios_faits and cle_s not in self.studios:
+                    self.studios[cle_s] = (section_scene, titre_s, genre, st)
+                    with self._verrou:
+                        self.en_attente[("studio", cle_s)] = (time.monotonic() + 30.0, 0)
         for p in scene.get("performers") or []:   # collections des performers favoris : leur photo en pochette
             if str(p.get("id")) in perf and p.get("name"):
                 titre_p = self.reglages.prefixe_performer + p["name"]
@@ -209,6 +224,40 @@ class Travaux:
         if self.plex.element(fid, reconstruire=False) is None:
             return                                   # pas (encore) dans Plex : il s'ajoutera lui-même à sa relecture
         self.plex.poser_collections(fid, [titre])
+
+    def _a_illustrer(self, cle_plex: str) -> bool:
+        """Vrai si la collection n'a pas d'affiche envoyée, ou seulement une des nôtres d'un dessin plus ancien."""
+        affiches = self.plex.affiches_cle(cle_plex)
+        choisie = next((a for a in affiches if str(a.get("selected")) in ("1", "True", "true")), None)
+        if choisie is None or not str(choisie.get("ratingKey") or "").startswith("upload://"):
+            return True
+        return self._ancienne_des_notres(choisie)
+
+    def _pochette_studio(self, cle: str, essai: int) -> None:
+        """Site : mosaïque de ses scènes + son logo. Réseau : logos de ses sites + son logo (choix du 05/12/2026)."""
+        infos = self.studios.get(cle)
+        if not infos or not self.plex:
+            return
+        section, titre, genre, studio = infos
+        collection = self.plex.collection(section, titre)
+        if collection is None:
+            if essai < 3:
+                with self._verrou:
+                    self.en_attente[("studio", cle)] = (time.monotonic() + 60.0 * (essai + 1), essai + 1)
+            return
+        self.studios.pop(cle, None)
+        self.studios_faits.add(cle)
+        cle_plex = str(collection["ratingKey"])
+        if not self._a_illustrer(cle_plex):
+            return                                   # affiche posée à la main, ou déjà la nôtre au dessin actuel
+        nom = titre.split(": ", 1)[-1]
+        logo = self.stash.logo_studio(studio)
+        sites = self.stash.logos_des_sites(str(studio["id"])) if genre == "reseau" else []
+        if genre == "reseau" and sites:
+            image = pochette_reseau(sites, logo, nom)
+        else:                                        # site, ou « réseau » sans sites (studio sans parent)
+            image = pochette_site(self.stash.captures_studio(str(studio["id"])), logo, nom)
+        self.plex.illustrer_collection(cle_plex, image, titre)
 
     def _portrait(self, cle: str, essai: int) -> None:
         """Pochette de la collection d'un performer favori : sa photo dans Stash, sinon celle de sa stash-box."""

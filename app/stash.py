@@ -34,6 +34,14 @@ REQ_NOMS = (
     " { scenes { id files { basename } } } }"
 )
 REQ_GROUPE_URL = "query GroupeURL($u: String!) { scrapeGroupURL(url: $u) { name } }"
+REQ_CAPTURES_STUDIO = (
+    "query CapturesStudio($id: [ID!]) { findScenes(scene_filter: {studios: {value: $id, modifier: INCLUDES}},"
+    " filter: {per_page: 6, sort: \"random\"}) { scenes { paths { screenshot } } } }"
+)
+REQ_SITES_DU_RESEAU = (
+    "query SitesDuReseau($id: [ID!]) { findStudios(studio_filter: {parents: {value: $id, modifier: INCLUDES}},"
+    " filter: {per_page: 30, sort: \"scenes_count\", direction: DESC}) { studios { image_path } } }"
+)
 REQ_COMPTE = "query Compte($f: SceneFilterType) { findScenes(scene_filter: $f, filter: {per_page: 0}) { count } }"
 REQ_PERFORMERS_FAVORIS = (
     "query PerformersFavoris { findPerformers(performer_filter: {filter_favorites: true},"
@@ -223,6 +231,27 @@ class Stash:
     def portrait(self, performer: dict) -> bytes | None:
         """Photo du performer dans Stash (None si Stash n'a que son image par défaut)."""
         return self._logo(performer.get("image_path"))
+
+    def captures_studio(self, studio_id: str) -> list[bytes]:
+        """Jusqu'à 6 captures de scènes du studio, tirées au hasard (fond de la pochette de sa collection)."""
+        scenes = self.requete(REQ_CAPTURES_STUDIO, {"id": [studio_id]}).get("findScenes", {}).get("scenes") or []
+        captures = []
+        for sc in scenes:
+            url = (sc.get("paths") or {}).get("screenshot")
+            if url:
+                try:
+                    captures.append(self.image(url)[0])
+                except StashInjoignable:
+                    continue
+        return captures
+
+    def logos_des_sites(self, reseau_id: str) -> list[bytes]:
+        """Logos des sites d'un réseau (les plus fournis d'abord), images par défaut écartées."""
+        studios = self.requete(REQ_SITES_DU_RESEAU, {"id": [reseau_id]}).get("findStudios", {}).get("studios") or []
+        return [l for l in (self._logo(st.get("image_path")) for st in studios) if l][:18]
+
+    def logo_studio(self, studio: dict) -> bytes | None:
+        return self._logo(studio.get("image_path"))
 
     def logos(self, scene: dict) -> tuple[bytes | None, bytes | None]:
         """(logo du réseau, logo du site) de la scène ; None quand Stash n'a que son image par défaut.

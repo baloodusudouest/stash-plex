@@ -58,13 +58,14 @@ def test_pose_collections_et_affiche(client, faux_plex):
     assert put[2]["id"] == "101" and put[2]["collection.locked"] == "1"
     noms = [v for k, v in sorted(put[2].items()) if k.startswith("collection[")]
     assert noms == ["Site: Site Test", "Studio: Réseau Test", "Performer: Personne Sept", "Tag Deux"]
-    assert [a[1] for a in faux_plex.ecritures() if a[0] == "POST"] == ["/library/metadata/101/posters"]
+    assert [a[1] for a in faux_plex.ecritures() if a[0] == "POST" and a[1].startswith("/library/metadata/101/")] \
+        == ["/library/metadata/101/posters"]
     assert faux_plex.affiches["101"] == [{"ratingKey": "upload://posters/0", "selected": True}]
     # deuxième fiche servie : collections re-posées, affiche ni renvoyée ni re-choisie
     c.get("/library/metadata/stash-1")
     app.state.travaux.traiter_dus(float("inf"))
-    assert len([a for a in faux_plex.ecritures() if a[1].endswith("/posters")]) == 1
-    assert len([a for a in faux_plex.ecritures() if a[1].endswith("/poster")]) == 1
+    assert len([a for a in faux_plex.ecritures() if a[1] == "/library/metadata/101/posters"]) == 1
+    assert len([a for a in faux_plex.ecritures() if a[1] == "/library/metadata/101/poster"]) == 1
 
 
 def test_affiche_non_choisie_reparee_sans_nouvel_envoi(client, faux_plex):
