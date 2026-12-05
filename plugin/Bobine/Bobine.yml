@@ -1,6 +1,6 @@
 name: Bobine
-description: Propose de ranger en Groupes les scènes d'un même film (« Part N », fiche IAFD), film entier en tête. 0.3.0 = calcul à blanc, création d'un film d'essai, annulation.
-version: 0.3.0
+description: Propose de ranger en Groupes les scènes d'un même film (« Part N », fiche IAFD), film entier en tête. 0.3.1 = calcul à blanc, création d'un film d'essai, annulation.
+version: 0.3.1
 url: https://github.com/baloodusudouest/stash-plex
 exec:
   - python3

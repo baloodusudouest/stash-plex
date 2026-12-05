@@ -1,5 +1,12 @@
 # Changements
 
+## Plugin Bobine 0.3.1 — 05/12/2026
+- GEVI : la mesure 0.3.0 lisait 802 pages d'épisode sans reconnaître aucun film (le lien est écrit entre apostrophes, `href='/video/N'`, sous « Found in this movie: »). D'après deux vraies pages envoyées par Julien (épisode et film) :
+  - le numéro du film est lu sur la page de l'épisode, puis la **page du film** (une fois par film) donne son titre et le **numéro de scène** de chaque épisode (« Scene N: » suivi du lien de l'épisode) ;
+  - nouvelle clé du cache (les absences gardées 7 jours par 0.3.0 sont ignorées) ;
+  - une page sans film reconnu est gardée dans `gevi-exemple.html` (dossier du plugin) pour l'examiner.
+- Toujours mesure seulement : films de 2 scènes ou plus, scènes avec leur numéro, scènes que les autres indices n'ont pas trouvées.
+
 ## Plugin Bobine 0.3.0 — 05/12/2026
 - Essai réel de 0.2.0 (« Film Essai ») : création et annulation fonctionnent, mais il manquait les scènes « Scene N » d'autres studios. Choix de Julien :
   - **« Scene N » / « Sc. N » peut créer**, comme « Part N » ; le numéro de volume est gardé (« Numéro 5 » ≠ « Numéro 23 », « Titre 2 » ≠ « Titre ») ; une scène trouvée par IAFD dont le titre porte « Scene N » prend ce numéro ;

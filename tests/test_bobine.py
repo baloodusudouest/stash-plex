@@ -1,4 +1,4 @@
-"""Bobine 0.3.0 : règles de titre, propositions, mesures, écritures et garde-fous. Sans réseau.
+"""Bobine 0.3.1 : règles de titre, propositions, mesures, écritures et garde-fous. Sans réseau.
 
 Titres, studios et identifiants inventés (dépôt public)."""
 
@@ -204,38 +204,73 @@ def test_film_eclate_entre_trois_studios():
 
 # --- GEVI -----------------------------------------------------------------------------------------------------
 
-PAGE_EPISODE = """<html><body><a href="/search">Recherche</a>
-<td>Movie: <a href="video/1234">Film Inventé (Studio)</a></td><a href="/performer/9">Untel</a></body></html>"""
+# Structure des vraies pages GEVI (vues le 05/12/2026), titres et noms inventés.
+PAGE_EPISODE = """<title>Film Inventé: Episode 1: Gay Erotic Video Index</title>
+<a href='company/1'>Studio</a><a href='performer/9'><span>Untel</span></a>
+<div class="text-yellow-300">Found in this movie:</div>
+<div class="whitespace-nowrap"><a href='/video/1234'>Film Inventé</a></div>"""
+
+PAGE_FILM = """<title>Film Inventé: Gay Erotic Video Index</title><h1>Film Inventé</h1>
+<div><span class="text-yellow-200"> Scene 1:</span> 8/23/2024</div><a href='performer/9'>Untel</a>
+<a href='episode/1'><img src='images/Episodes/episode1.jpg'/></a>
+<div><span class="text-yellow-200"> Scene 2:</span> 8/30/2024</div><a href='episode/2'><img/></a>
+<div><span class="text-yellow-200"> Scene 3:</span> 9/13/2024</div><a href='episode/4'><img/></a>"""
+
+
+def test_film_d_episode_et_fiche_film():
+    assert bobine.film_d_episode(PAGE_EPISODE) == "1234"
+    assert bobine.film_d_episode("<p>Aucun film</p>") == ""
+    assert bobine.fiche_film(PAGE_FILM) == {"titre": "Film Inventé", "scenes": {"1": 1, "2": 2, "4": 3}}
+
+
+def faux_gevi(pages):
+    def lire(url):
+        cle = url.replace("https://gayeroticvideoindex.com/", "").replace("https://www.gayeroticvideoindex.com/", "")
+        if cle not in pages:
+            raise OSError("délai dépassé")
+        return pages[cle]
+    return lire
 
 
 def test_film_gevi(tmp_path, monkeypatch):
     monkeypatch.setattr(bobine.time, "sleep", lambda s: None)
+    monkeypatch.setattr(bobine, "FICHIER_EXEMPLE_GEVI", str(tmp_path / "ex.html"))
     cache = bobine.Cache(str(tmp_path / "c.json"))
     etat = {"appels": 0, "erreurs": 0}
-    f = bobine.film_gevi(cache, "https://www.gayeroticvideoindex.com/episode/1", etat, lambda u: PAGE_EPISODE)
-    assert f == {"adresse": "https://www.gayeroticvideoindex.com/video/1234", "titre": "Film Inventé (Studio)"}
-    assert bobine.film_gevi(cache, "https://www.gayeroticvideoindex.com/episode/1", etat, lambda u: 1 / 0) == f
-    assert etat["appels"] == 1
+    lire = faux_gevi({"episode/2": PAGE_EPISODE, "episode/4": PAGE_EPISODE, "video/1234": PAGE_FILM})
+    f = bobine.film_gevi(cache, "https://www.gayeroticvideoindex.com/episode/2", etat, lire)
+    assert f == {"adresse": "https://gayeroticvideoindex.com/video/1234", "titre": "Film Inventé", "numero": 2}
+    f4 = bobine.film_gevi(cache, "https://www.gayeroticvideoindex.com/episode/4", etat, lire)
+    assert f4["numero"] == 3
+    assert etat["appels"] == 3                                     # la page du film n'est lue qu'une fois
+    assert bobine.film_gevi(cache, "https://www.gayeroticvideoindex.com/episode/2", etat, lambda u: 1 / 0) == f
+
+
+def test_page_sans_film_gardee(tmp_path, monkeypatch):
+    monkeypatch.setattr(bobine.time, "sleep", lambda s: None)
+    monkeypatch.setattr(bobine, "FICHIER_EXEMPLE_GEVI", str(tmp_path / "ex.html"))
+    etat = {"appels": 0, "erreurs": 0}
+    assert bobine.film_gevi(bobine.Cache(str(tmp_path / "c.json")), "https://gayeroticvideoindex.com/episode/7",
+                            etat, faux_gevi({"episode/7": "<p>rien</p>"})) is None
+    assert "episode/7" in (tmp_path / "ex.html").read_text()
 
 
 def test_mesurer_gevi(tmp_path, monkeypatch):
     monkeypatch.setattr(bobine.time, "sleep", lambda s: None)
+    monkeypatch.setattr(bobine, "FICHIER_EXEMPLE_GEVI", str(tmp_path / "ex.html"))
     e = "https://www.gayeroticvideoindex.com/episode/"
     sc = [scene(1, "A", urls=[e + "1"]), scene(2, "B", urls=[e + "2"]), scene(3, "C", urls=[e + "3"]),
-          scene(4, "Voyage Part 1", urls=[e + "4"]), scene(5, "Voyage Part 2", urls=[e + "5"]),
+          scene(4, "Voyage Part 1", urls=[e + "5"]), scene(5, "Voyage Part 2", urls=[e + "6"]),
           scene(6, "D", urls=["https://www.gayeroticvideoindex.com/video/77"])]
-    pages = {"1": PAGE_EPISODE, "2": PAGE_EPISODE, "3": "<p>rien</p>",
-             "4": PAGE_EPISODE.replace("1234", "55"), "5": PAGE_EPISODE.replace("1234", "55")}
+    autre_ep = PAGE_EPISODE.replace("1234", "55")
+    autre_film = PAGE_FILM.replace("episode/1'", "episode/5'").replace("episode/2'", "episode/6'")
+    lire = faux_gevi({"episode/1": PAGE_EPISODE, "episode/2": PAGE_EPISODE, "episode/5": autre_ep,
+                      "episode/6": autre_ep, "video/1234": PAGE_FILM, "video/55": autre_film})
     props = bobine.calculer(sc, [], {})
-
-    def lire(u):
-        if u.endswith("3"):
-            raise OSError("délai dépassé")
-        return pages[u.rsplit("/", 1)[1]]
     m = bobine.mesurer_gevi(sc, props, bobine.Cache(str(tmp_path / "c.json")), lire)
-    assert (m["episodes"], m["erreurs"], m["avec_film"], m["films_2_scenes_ou_plus"]) == (5, 1, 4, 2)
+    assert (m["episodes"], m["erreurs"], m["avec_film"], m["avec_numero"], m["films_2_scenes_ou_plus"]) == (5, 1, 4, 4, 2)
     assert (m["films_avec_scenes_nouvelles"], m["scenes_nouvelles"]) == (1, 2)
-    assert m["exemples"][0]["film"] == "Film Inventé (Studio)"
+    assert m["exemples"][0]["film"] == "Film Inventé" and m["exemples"][0]["scenes"] == ["1:A", "2:B"]
 
 
 # --- faux Stash ---------------------------------------------------------------------------------------------
