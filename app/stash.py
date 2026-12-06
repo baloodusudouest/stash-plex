@@ -76,6 +76,10 @@ class _Cache:
         self.valeurs[cle] = (time.monotonic(), valeur)
 
 
+# Lance la tâche « Bobine : calculer (à blanc) » du plugin Bobine dans la file de Stash ; rend l'identifiant du travail.
+MUT_CALCUL_BOBINE = ('mutation { runPluginTask(plugin_id: "Bobine", task_name: "Bobine : calculer (à blanc)") }')
+
+
 class Stash:
     def __init__(self, url: str, cle: str = "", client: httpx.Client | None = None, cache_secondes: int = 300):
         self.url = url.rstrip("/")
@@ -96,8 +100,9 @@ class Stash:
         return h
 
     def requete(self, texte: str, variables: dict | None = None) -> dict:
-        # Garde-fou : ce client ne doit jamais modifier Stash.
-        if texte.lstrip().lower().startswith("mutation"):
+        # Garde-fou : ce client ne doit jamais modifier Stash. Seule exception : lancer le calcul à blanc du plugin
+        # Bobine (une tâche de Stash qui n'écrit rien dans sa base), texte exact ci-dessous.
+        if texte.lstrip().lower().startswith("mutation") and texte != MUT_CALCUL_BOBINE:
             raise ValueError("stash-plex ne modifie jamais Stash")
         try:
             r = self.client.post(f"{self.url}/graphql", json={"query": texte, "variables": variables or {}},
@@ -213,6 +218,10 @@ class Stash:
             nom = ""
         self.cache_long.ecrire(cle, nom)
         return nom or None
+
+    def lancer_calcul_bobine(self) -> str:
+        """Calcul à blanc de Bobine (rien n'est écrit dans Stash) ; identifiant du travail dans la file de Stash."""
+        return str(self.requete(MUT_CALCUL_BOBINE).get("runPluginTask") or "")
 
     def oublier(self, scene_id: str) -> None:
         self.cache.valeurs.pop(f"scene:{scene_id}", None)

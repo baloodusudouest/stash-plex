@@ -1,5 +1,12 @@
 # Changements
 
+## 0.11.0 — 06/12/2026 (calcul de nuit de Bobine)
+- Demande de Julien : que Bobine relance sa recherche toutes les nuits. Stash ne lance pas une tâche de plugin à heure fixe : c'est stash-plex qui la déclenche (choix de Julien), puisqu'il connaît déjà l'adresse et la clé de Stash.
+- Chaque jour à `STASH_PLEX_BOBINE_HEURE` (défaut **03:00**, heure du conteneur `TZ` ; vide ou « non » : coupé), stash-plex demande à Stash la tâche « Bobine : calculer (à blanc) » : propositions et groupes incomplets remis à jour, **rien n'est écrit dans Stash** ; Julien valide ensuite sur la page « Regroupements » (pas de notification, choix de Julien).
+- Garde-fou du client Stash : toujours aucune mutation, sauf ce texte exact (`runPluginTask` de Bobine).
+- `/status` : `bobine_nuit` (heure, prochain passage, dernier passage et son résultat).
+- Tests : 15 de plus.
+
 ## Plugin Bobine 0.8.1 — 06/12/2026
 - Vu par Julien : dans « Incomplets », deux scènes manquantes d'un groupe étaient pourtant dans Stash (même nom, même date, sans adresse GEVI) et Bobine ne les trouvait pas.
 - Une scène manquante (fiche GEVI du groupe) est maintenant retrouvée dans Stash par **son nom** (celui de sa page GEVI) **et sa date** (écartée si les deux dates existent et diffèrent) ; pastille « dans Stash ↗ » (une par scène trouvée, ex. deux fichiers du même nom).

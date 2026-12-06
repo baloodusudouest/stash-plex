@@ -13,6 +13,7 @@ from . import __version__
 from .affiche import affiche
 from .config import IDENTIFIANT, Reglages
 from .fiche import conteneur, fiche, scene_de_cle
+from .nuit import Nuit, lire_heure
 from .photos import Photos
 from .plex import Plex
 from .stash import Stash, StashInjoignable
@@ -39,6 +40,7 @@ def creer_app(reglages: Reglages | None = None, stash: Stash | None = None, plex
     photos = photos or Photos(stash, actif=reglages.photos_acteurs)
     etat = Etat()
     travaux = Travaux(reglages, stash, plex, etat, photos=photos)
+    nuit = Nuit(stash, lire_heure(reglages.bobine_heure))
 
     def _index_au_demarrage() -> None:
         try:
@@ -56,11 +58,13 @@ def creer_app(reglages: Reglages | None = None, stash: Stash | None = None, plex
         if fil_de_fond:
             threading.Thread(target=_index_au_demarrage, daemon=True).start()
             travaux.demarrer()
+            nuit.demarrer()
         yield
         travaux.arreter()
+        nuit.arreter()
 
     app = FastAPI(title="stash-plex", version=__version__, lifespan=vie, docs_url=None, redoc_url=None)
-    app.state.travaux, app.state.etat, app.state.plex = travaux, etat, plex
+    app.state.travaux, app.state.etat, app.state.plex, app.state.nuit = travaux, etat, plex, nuit
 
     def _verifier_jeton(jeton: str | None) -> None:
         if not reglages.jeton or not jeton or not hmac.compare_digest(jeton.encode(), reglages.jeton.encode()):
@@ -182,6 +186,7 @@ def creer_app(reglages: Reglages | None = None, stash: Stash | None = None, plex
                 "photos_acteurs": {"actif": photos.actif, "en_cache": len(photos.cache),
                                    "trouvees": sum(1 for v in photos.cache.values() if v[1]),
                                    "demandes": photos.demandes, "echecs": photos.echecs},
+                "bobine_nuit": nuit.etat(),
                 "ecritures": list(plex.ecritures[-50:]) if plex else []}
 
     return app

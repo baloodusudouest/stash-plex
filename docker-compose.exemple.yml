@@ -14,4 +14,5 @@ services:
       - STASH_PLEX_ADRESSE=<http://adresse-de-stash-plex:8108>
       - STASH_PLEX_JETON=<long jeton aléatoire, le même dans le plugin PlexSync>
       - STASH_PLEX_LECTURE_SEULE=0
+      - STASH_PLEX_BOBINE_HEURE=03:00    # calcul de nuit du plugin Bobine ; vide : coupé
     restart: unless-stopped

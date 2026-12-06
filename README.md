@@ -33,6 +33,7 @@ Voir `docker-compose.exemple.yml`. Variables :
 | `STASH_PLEX_LECTURE_SEULE` | `1` : rien n'est écrit dans Plex (journal seulement) |
 | `STASH_PLEX_FILMS` | `1` : regroupement des films (collections `Film: …`) ; défaut `0` (en pause) |
 | `STASH_PLEX_TMDB_CLE` | Clé v3 de TMDB pour les jaquettes des films reconstitués ; vide : TMDB n'est pas interrogé |
+| `STASH_PLEX_BOBINE_HEURE` | Heure du calcul de nuit du plugin Bobine (tâche « calculer (à blanc) » lancée dans Stash), heure du conteneur ; défaut `03:00`, vide ou `non` : coupé |
 | `STASH_PLEX_PREFIXE_FILM` | Préfixe des collections de films reconstitués (`Film: `) |
 | `STASH_PLEX_PHOTOS_ACTEURS` | `0` : pas de photos des performers (aucun appel aux stash-box) ; défaut `1` |
 | `STASH_PLEX_PREFIXE_STUDIO`, `_SITE`, `_PERFORMER`, `_TAG` | Préfixes des collections |

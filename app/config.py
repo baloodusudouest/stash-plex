@@ -31,6 +31,7 @@ class Reglages:
     tmdb_cle: str = ""             # clé v3 de TMDB (jaquettes des films regroupés) ; vide : TMDB n'est pas interrogé
     delai_regroupement: float = 10.0   # secondes avant d'actualiser une scène modifiée
     cache_secondes: int = 300
+    bobine_heure: str = "03:00"    # calcul de nuit du plugin Bobine (heure du conteneur) ; vide ou « non » : coupé
 
     @property
     def plex_actif(self) -> bool:
@@ -57,4 +58,5 @@ class Reglages:
             tmdb_cle=e("STASH_PLEX_TMDB_CLE") or "",
             delai_regroupement=float(e("STASH_PLEX_DELAI", "10") or 10),
             cache_secondes=int(e("STASH_PLEX_CACHE", "300") or 300),
+            bobine_heure=e("STASH_PLEX_BOBINE_HEURE", "03:00") or "",
         )
