@@ -12,6 +12,7 @@
 - 0.4.1 mesurée en vrai : 708 films (597 sûrs), 607/851 films entiers trouvés sur GEVI.
 - 0.5.0 = **étape 3** : page « Regroupements » (`/plugin/bobine`, `bobine.js`, `bobine.css`), opérations `lire`, `creer` (scènes et positions choisies), `creer_lot`, `refuser`, `ne_plus_refuser`, `annuler` (numéro) ; refus dans `refus.json`. **Essayée en vrai le 06/12** (page, création avec choix, annulation, refus, lot d'un studio, état sans écritures : OK).
 - Reste à relever : nombre d'appels reçus par stash-plex pendant un lot (hook PlexSync).
+- Bobine 0.8.2 : film entier GEVI, scène confirmée par son nom (page d'épisode) avant le rapprochement par acteurs. Jamais lancée en vrai.
 - stash-plex 0.11.0 : calcul de nuit de Bobine (`STASH_PLEX_BOBINE_HEURE`, défaut 03:00) lancé par stash-plex dans Stash ; état dans `/status` (`bobine_nuit`). Jamais essayé sur la vraie installation (premier passage : la nuit qui suit le redémarrage du conteneur).
 - 0.8.1 : scène manquante retrouvée par nom + date et proposée en « Compléter » (jamais sûre) ; un groupe existant se complète dès une scène. Jamais lancée en vrai.
 - 0.8.0 : onglet « Incomplets » (scènes manquantes des groupes : fiche GEVI + page de chaque épisode manquant, sinon trous dans les Part N). Jamais lancée en vrai : lecture de la page d'épisode vérifiée sur un exemple seulement ; photos chargées directement depuis GEVI (refus possible si GEVI bloque les images appelées d'ailleurs).

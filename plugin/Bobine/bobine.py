@@ -1,5 +1,9 @@
 """Bobine : propose de ranger en Groupes de Stash les scènes d'un même film.
 
+Version 0.8.2 : film entier trouvé sur GEVI : une scène qui partage au moins un acteur avec une scène de la fiche est
+confirmée par son nom (page GEVI de l'épisode, même date) et compte alors comme retrouvée par la scène (sûre avec le
+film entier) ; le rapprochement par les seuls acteurs ne sert plus qu'en dernier recours.
+
 Version 0.8.1 : une scène manquante d'un groupe (fiche GEVI) est retrouvée dans Stash par son nom (celui de sa page
 GEVI) et sa date ; elle est proposée en « Compléter » ce groupe (indice « GEVI (nom) », jamais sûr). Un groupe
 existant se complète dès une scène.
@@ -59,7 +63,7 @@ import urllib.parse
 import urllib.request
 from datetime import datetime, timezone
 
-VERSION = "0.8.1"
+VERSION = "0.8.2"
 ID_PLUGIN = "Bobine"
 DOSSIER = os.path.dirname(os.path.abspath(__file__))
 FICHIER_PROPOSITIONS = os.path.join(DOSSIER, "propositions.json")
@@ -782,8 +786,8 @@ def chercher_films_entiers(scenes: list[dict], propositions: list[dict], corresp
         if m:
             par_episode[m.group(1)] = s
     seuls = [s for s in scenes if est_film_entier(s) and str(s["id"]) not in pris]
-    res = {"films_entiers_seuls": len(seuls), "trouves_sur_gevi": 0, "par_adresse": 0, "par_acteurs": 0,
-           "exemples": []}
+    res = {"films_entiers_seuls": len(seuls), "trouves_sur_gevi": 0, "par_adresse": 0, "par_nom": 0,
+           "par_acteurs": 0, "exemples": []}
     for i, entier in enumerate(seuls):
         video = recherche_gevi(cache, entier.get("title") or "", etat, lire,
                                (entier.get("studio") or {}).get("name") or "")
@@ -814,10 +818,26 @@ def chercher_films_entiers(scenes: list[dict], propositions: list[dict], corresp
             voulus = {normaliser(re.sub(r"\([^)]*\)", " ", a)) for a in acteurs} - {""}
             if numero in numeros_vus or not voulus:
                 continue
+            # D'abord par le nom : scènes du même studio qui partagent au moins un acteur → page GEVI de l'épisode
+            # (lue seulement dans ce cas), même nom et même date (quand les deux en ont une) : c'est la scène.
+            proches = [s for s in scenes if str(s["id"]) not in pris and not est_film_entier(s)
+                       and (not studio or str((s.get("studio") or {}).get("id") or "") == studio)
+                       and noms(s) & voulus]
+            episode = next((ep for ep, n in fiche["scenes"].items() if n == numero), None)
+            if proches and episode:
+                detail = episode_gevi(cache, episode, etat, lire)
+                par_nom = [s for s in proches if detail and normaliser(s.get("title")) == normaliser(detail.get("nom"))
+                           and not (detail.get("date") and s.get("date") and detail["date"] != s["date"])]
+                if par_nom:
+                    for s in par_nom:                     # deux fichiers du même nom : doublon possible ensuite
+                        correspondances[str(s["id"])] = {"titre": fiche["titre"], "numero": numero, "video": video,
+                                                         "indice": "gevi"}
+                        pris.add(str(s["id"]))
+                        trouvees.append(f"{numero}:{s.get('title')} (nom)")
+                        res["par_nom"] += 1
+                    continue
             besoin = min(2, len(voulus))
-            candidats = [s for s in scenes if str(s["id"]) not in pris and not est_film_entier(s)
-                         and (not studio or str((s.get("studio") or {}).get("id") or "") == studio)
-                         and len(noms(s) & voulus) >= besoin]
+            candidats = [s for s in proches if len(noms(s) & voulus) >= besoin]
             if len(candidats) == 1:                       # plusieurs candidats : trop douteux, on n'en prend aucun
                 s = candidats[0]
                 correspondances[str(s["id"])] = {"titre": fiche["titre"], "numero": numero, "video": video,
@@ -1048,7 +1068,7 @@ def ecrire_resume(resume: dict, propositions: list[dict]) -> None:
     journal("i", f"Bobine : GEVI — {g['episodes']} épisodes, {g['avec_film']} avec leur film ({g['pages_lues']} pages "
                  f"lues, {g['erreurs']} erreurs) ; {g['scenes_titre_sans_rapport']} scènes rangées par GEVI ; "
                  f"films entiers sans scène : {r['films_entiers_seuls']}, trouvés sur GEVI {r['trouves_sur_gevi']}, "
-                 f"scènes retrouvées par adresse {r['par_adresse']}, par acteurs {r['par_acteurs']}")
+                 f"scènes retrouvées par adresse {r['par_adresse']}, par nom {r.get('par_nom', 0)}, par acteurs {r['par_acteurs']}")
     journal("i", f"Bobine : recherche GEVI — réponses JSON {g['recherches_json']} (dont {g['recherches_avec_resultats']} "
                  f"avec au moins un film), autres réponses {g['recherches_non_json']}")
     if g.get("exemple_recherche"):

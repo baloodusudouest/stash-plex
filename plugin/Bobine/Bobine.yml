@@ -1,6 +1,6 @@
 name: Bobine
 description: Propose de ranger en Groupes les scènes d'un même film (« Part N », « Scene N », GEVI, fiche IAFD), film entier en tête. Page « Regroupements » (bouton bobine dans la barre de Stash) pour créer, refuser ou annuler.
-version: 0.8.1
+version: 0.8.2
 url: https://github.com/baloodusudouest/stash-plex
 exec:
   - python3

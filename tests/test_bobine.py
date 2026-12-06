@@ -1003,3 +1003,35 @@ def test_scene_manquante_retrouvee_par_son_nom_et_proposee(isole, monkeypatch):
     assert not props[0]["sure"]
     r = bobine.tache_creer(stash, {"ecritures": True}, {"cle": props[0]["cle"]})
     assert r["groupe_id"] == "50" and r["scenes_ajoutees"] == ["3"]
+
+
+# --- film entier : scène confirmée par son nom (0.8.2) ------------------------------------------------------------
+
+def test_film_entier_scene_confirmee_par_son_nom(tmp_path, monkeypatch):
+    monkeypatch.setattr(bobine.time, "sleep", lambda s: None)
+    monkeypatch.setattr(bobine, "FICHIER_EXEMPLE_GEVI", str(tmp_path / "ex.html"))
+    monkeypatch.setattr(bobine, "FICHIER_EXEMPLE_RECHERCHE", str(tmp_path / "rech.txt"))
+    film = PAGE_FILM_2.replace("At\n<span> Scene 3:", "At <a href='episode/71'><img/></a>\n<span> Scene 3:")
+    episode = PAGE_EPISODE_INC.replace("La Rencontre au Port", "Ciro Rencontre Dani")
+    sc = [entier(9, "Démolis-moi!", STUDIO_A),
+          scene(2, "Ciro Rencontre Dani", acteurs=["Ciro Tres"]),          # un seul acteur en commun, même nom
+          scene(6, "Ciro Rencontre Dani", acteurs=["Ciro Tres"]),          # second fichier du même nom
+          scene(7, "Autre chose", acteurs=["Dani Cuatro", "Ciro Tres"])]   # acteurs seuls : plus pris
+    for s in sc[1:3]:
+        s["date"] = "2021-03-04"
+
+    def lire(url):
+        cle = url.replace("https://gayeroticvideoindex.com/", "")
+        return {"video/501": film, "episode/71": episode}.get(cle) or PAGE_RECHERCHE
+    corr = {}
+    r = bobine.chercher_films_entiers(sc, [], corr, bobine.Cache(str(tmp_path / "c.json")),
+                                      {"appels": 0, "erreurs": 0}, lire)
+    assert r["par_nom"] == 2 and r["par_acteurs"] == 0
+    assert corr["2"]["indice"] == "gevi" and corr["2"]["numero"] == 2 and "7" not in corr
+    p = bobine.calculer(sc, [], {}, corr)
+    assert len(p) == 1 and p[0]["sure"] is False                        # doublon possible : à vérifier
+    assert [(s["id"], s["position"], s["doublon"]) for s in p[0]["scenes"]] == [("9", 0, False), ("2", 2, False), ("6", 2, True)]
+    assert "gevi_acteurs" not in p[0]["indices"]
+    # Un seul fichier : retrouvée par la scène, avec le film entier → sûre.
+    seule = bobine.calculer([s for s in sc if s["id"] != "6"], [], {}, {k: v for k, v in corr.items() if k != "6"})
+    assert seule[0]["sure"] is True

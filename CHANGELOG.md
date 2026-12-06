@@ -1,5 +1,12 @@
 # Changements
 
+## Plugin Bobine 0.8.2 — 06/12/2026
+- Vu par Julien : une scène dont le nom est exactement celui de son épisode GEVI était rattachée à un film entier « par les acteurs » (pastille « acteurs : à vérifier ») au lieu de l'être par la scène.
+- Film entier trouvé par la recherche GEVI : pour chaque scène de la fiche, les scènes du même studio qui partagent **au moins un acteur** sont d'abord confirmées par **leur nom** (page GEVI de l'épisode, lue seulement dans ce cas, cache 30 jours) et leur date ; trouvée ainsi, la scène compte comme retrouvée par la scène (indice « GEVI », **sûre** avec le film entier, sauf doublon). Deux fichiers du même nom : le second est marqué doublon possible.
+- Le rapprochement par les seuls acteurs (au moins 2 noms, un seul candidat) ne sert plus qu'en dernier recours.
+- Résumé : `par_nom` dans la recherche GEVI.
+- Tests : 1 de plus.
+
 ## 0.11.0 — 06/12/2026 (calcul de nuit de Bobine)
 - Demande de Julien : que Bobine relance sa recherche toutes les nuits. Stash ne lance pas une tâche de plugin à heure fixe : c'est stash-plex qui la déclenche (choix de Julien), puisqu'il connaît déjà l'adresse et la clé de Stash.
 - Chaque jour à `STASH_PLEX_BOBINE_HEURE` (défaut **03:00**, heure du conteneur `TZ` ; vide ou « non » : coupé), stash-plex demande à Stash la tâche « Bobine : calculer (à blanc) » : propositions et groupes incomplets remis à jour, **rien n'est écrit dans Stash** ; Julien valide ensuite sur la page « Regroupements » (pas de notification, choix de Julien).
