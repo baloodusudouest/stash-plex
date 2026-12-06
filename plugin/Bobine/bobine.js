@@ -1,4 +1,4 @@
-// Bobine 1.2.0 — page « Regroupements » dans Stash (/plugin/bobine).
+// Bobine 1.2.1 — page « Regroupements » dans Stash (/plugin/bobine).
 // Sans JSX ni outil de construction : React de Stash par PluginApi.React.createElement.
 // Toutes les écritures passent par le script Python (runPluginOperation / runPluginTask) et ses garde-fous :
 // réglage « Autoriser les écritures », sauvegarde de la base avant la première écriture, journal des créations.
@@ -323,7 +323,8 @@
   // Recherche d'une scène de Stash pour la lier à une scène manquante (lecture seule : findScenes).
   // Choix de Julien (06/12/2026) : chercher dans le nom OU dans la description, et filtrer par studio (sites compris).
   const REQ_RECHERCHE = "query R($s: SceneFilterType) { findScenes(filter: {per_page: 30, sort: \"title\", direction: ASC},"
-    + " scene_filter: $s) { count scenes { id title date details studio { name } files { duration } groups { group { id name } } } } }";
+    + " scene_filter: $s) { count scenes { id title date details studio { name } files { duration } groups { group { id name } }"
+    + " performers { name } } } }";
   const REQ_STUDIOS = "query { findStudios(filter: {per_page: -1, sort: \"name\", direction: ASC}) { studios { id name } } }";
   let studiosEnCache = null;
 
@@ -442,6 +443,16 @@
                   [duree_, s.date, s.studio && s.studio.name,
                    s.groups && s.groups.length ? "groupes : " + s.groups.map((g) => g.group && g.group.name).filter(Boolean).join(", ") : null]
                     .filter(Boolean).join(" · ")),
+                s.performers && s.performers.length
+                  ? h("div", { className: "bobine-details bobine-acteurs" },
+                      s.performers.map((pf, i) => {
+                        // Acteur aussi crédité sur la page GEVI de la scène manquante : mis en avant.
+                        const commun = (manquante.acteurs || []).some((a) => normaliser(a) === normaliser(pf.name));
+                        return h(React.Fragment, { key: i }, i ? ", " : "",
+                          h("span", { className: commun ? "bobine-acteur-commun" : "",
+                            title: commun ? "aussi crédité sur GEVI pour cette scène" : "" }, pf.name));
+                      }))
+                  : null,
                 dans === "description" && s.details
                   ? h("div", { className: "bobine-details bobine-extrait" }, s.details.slice(0, 220) + (s.details.length > 220 ? "…" : ""))
                   : null),

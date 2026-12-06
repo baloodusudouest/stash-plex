@@ -1,5 +1,9 @@
 # Changements
 
+## Plugin Bobine 1.2.1 — 06/12/2026
+- Demande de Julien : les noms des acteurs dans les résultats de « Lier… ».
+- Chaque scène proposée affiche ses performers (Stash) ; ceux qui sont aussi crédités sur la page GEVI de la scène manquante sont mis en avant (vert, gras).
+
 ## Plugin Bobine 1.2.0 — 06/12/2026
 - Demande de Julien : dans « Lier… », un champ pour filtrer par studio, et choisir si la recherche porte sur le nom ou sur la description.
 - **Nom / Description** : deux boutons ; la recherche porte sur le titre de la scène ou sur sa description (filtre `title` ou `details` de Stash, « contient ») ; en mode description, un extrait de la description s'affiche sous chaque résultat.

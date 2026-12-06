@@ -1,4 +1,4 @@
-/* Bobine 1.2.0 — page « Regroupements ». Couleurs reprises du thème de Stash (variables Bootstrap) quand elles
+/* Bobine 1.2.1 — page « Regroupements ». Couleurs reprises du thème de Stash (variables Bootstrap) quand elles
    existent ; repli sombre sinon. Tout est préfixé « bobine- » pour ne rien toucher dans le reste de Stash. */
 
 .bobine-page {
@@ -303,6 +303,11 @@ a.bobine-pastille:hover {
 
 .bobine-studio-filtre {
   flex: 0 1 220px;
+}
+
+.bobine-acteur-commun {
+  color: #5cb85c;
+  font-weight: 600;
 }
 
 .bobine-extrait {
