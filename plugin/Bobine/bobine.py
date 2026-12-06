@@ -645,7 +645,7 @@ MOTIF_ACTEUR_GEVI = re.compile(
 
 
 def fiche_episode(html: str) -> dict | str:
-    """Page GEVI d'un épisode : nom de la scène (titre de la page, ex. « A Record Deal & the Ex »), studio, date,
+    """Page GEVI d'un épisode : nom de la scène (titre de la page de l'épisode), studio, date,
     acteurs. Vu le 06/12/2026 : le nom est le dernier <h1> de la page (le premier est le bandeau du site)."""
     titres = [" ".join(re.sub(r"<[^>]+>", " ", x).split()) for x in MOTIF_H1.findall(html)]
     titres = [x for x in titres if x and "online episode" not in x.lower() and "gay erotic video index" not in x.lower()]
