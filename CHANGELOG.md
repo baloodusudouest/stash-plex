@@ -1,5 +1,13 @@
 # Changements
 
+## Plugin Bobine 0.8.0 — 06/12/2026
+- Demande de Julien : un onglet pour voir les groupes incomplets, avec le détail des scènes qui manquent.
+- Page : onglet **Incomplets** — pour chaque groupe de Stash auquel il manque des scènes : lien vers le groupe, « GEVI ↗ », studio, « N scènes sur M » ; pour chaque scène manquante : **photo** (chargée depuis GEVI par le navigateur, sans référent), **nom** (lien vers sa page GEVI), **position** (numéro de scène), **acteurs**, **studio**, date ; pastille « déjà dans Stash ↗ » quand la scène existe dans Stash hors du groupe ; recherche par groupe, scène ou acteur.
+- Calcul (tous les groupes de Stash, choix de Julien) : fiche GEVI du groupe (adresse « video/N » du groupe, sinon celle que citent ses scènes) ; une scène de la fiche manque quand son numéro n'est ni sur une scène du groupe (numéro GEVI de la scène, sinon sa position dans le groupe, sinon « Part N ») ; la page GEVI de l'épisode n'est lue (1 par seconde, cache 30 jours) que pour une scène manquante : nom (vu sur GEVI le 06/12/2026 : le titre de la page de l'épisode), studio, date, acteurs (« (sc) » retiré). Sans fiche GEVI : trous dans les « Part N » du groupe (nom supposé « Titre Part N »).
+- La relecture des fiches de films GEVI n'est finalement pas nécessaire : la date et le studio viennent de la page de l'épisode.
+- Groupes lus avec leurs adresses et le nom du studio. Résumé : `groupes_incomplets`, `scenes_manquantes`.
+- Tests : 5 de plus (pages GEVI inventées).
+
 ## Plugin Bobine 0.7.1 — 06/12/2026
 - Question de Julien : un film déjà créé revient-il après un recalcul, par exemple quand une scène s'ajoute ? Deux trous trouvés et corrigés :
   - la page cachait **pour toujours** toute proposition dont la clé était dans `creations.json` : une scène arrivée après la création n'était donc jamais proposée. Désormais une création ne cache sa proposition que pour le calcul sur lequel elle a été faite (champ `calcul`) ; après un recalcul, le film revient en **« Compléter »** avec seulement les scènes nouvelles ;

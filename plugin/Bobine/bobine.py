@@ -1,5 +1,9 @@
 """Bobine : propose de ranger en Groupes de Stash les scènes d'un même film.
 
+Version 0.8.0 : groupes incomplets (onglet « Incomplets » de la page) : pour chaque groupe de Stash, les scènes de sa
+fiche GEVI qui n'y sont pas (nom, studio, date, acteurs et photo lus sur la page GEVI de chaque épisode), ou, sans
+fiche GEVI, les trous dans les numéros « Part N ».
+
 Version 0.7.1 : après un recalcul, un film déjà créé revient en « Compléter » quand une scène nouvelle lui
 appartient (avant, la page le cachait pour toujours) ; un groupe réuni à la main (studio différent) est retrouvé par
 ses scènes et complété au lieu d'être recréé.
@@ -51,7 +55,7 @@ import urllib.parse
 import urllib.request
 from datetime import datetime, timezone
 
-VERSION = "0.7.1"
+VERSION = "0.8.0"
 ID_PLUGIN = "Bobine"
 DOSSIER = os.path.dirname(os.path.abspath(__file__))
 FICHIER_PROPOSITIONS = os.path.join(DOSSIER, "propositions.json")
@@ -289,7 +293,7 @@ REQ_SCENES = (
     " { count scenes { id title date studio { id name parent_studio { id name } } urls files { path duration }"
     " groups { group { id name } scene_index } performers { name } } } }"
 )
-REQ_GROUPES = "query { findGroups(filter: {per_page: -1}) { groups { id name studio { id } } } }"
+REQ_GROUPES = "query { findGroups(filter: {per_page: -1}) { groups { id name urls studio { id name } } } }"
 REQ_GROUPE_URL = "query GroupeURL($u: String!) { scrapeGroupURL(url: $u) { name } }"
 REQ_GROUPE_URL_COMPLET = ("query GroupeURL($u: String!) { scrapeGroupURL(url: $u) { name duration date director"
                           " synopsis urls back_image } }")
@@ -633,6 +637,41 @@ def fiche_film(html: str) -> dict | str:
     return {"titre": titre, "scenes": scenes, "acteurs": acteurs} if titre else ""
 
 
+MOTIF_H1 = re.compile(r"<h1\b[^>]*>(.*?)</h1>", re.I | re.S)
+MOTIF_SOCIETE_GEVI = re.compile(r"""href=['"](?:https?://(?:www\.)?gayeroticvideoindex\.com)?/?company/\d+['"][^>]*>\s*([^<]{1,120})<""", re.I)
+MOTIF_DATE_GEVI = re.compile(r"Date:\s*(?:</span>)?\s*(\d{4}-\d{2}-\d{2})", re.I)
+MOTIF_ACTEUR_GEVI = re.compile(
+    r"""href=['"](?:https?://(?:www\.)?gayeroticvideoindex\.com)?/?performer/\d+['"][^>]*>\s*(?:<span[^>]*>)?([^<]{2,80})<""", re.I)
+
+
+def fiche_episode(html: str) -> dict | str:
+    """Page GEVI d'un épisode : nom de la scène (titre de la page, ex. « A Record Deal & the Ex »), studio, date,
+    acteurs. Vu le 06/12/2026 : le nom est le dernier <h1> de la page (le premier est le bandeau du site)."""
+    titres = [" ".join(re.sub(r"<[^>]+>", " ", x).split()) for x in MOTIF_H1.findall(html)]
+    titres = [x for x in titres if x and "online episode" not in x.lower() and "gay erotic video index" not in x.lower()]
+    nom = titres[-1] if titres else ""
+    if not nom:
+        m = MOTIF_TITRE_GEVI.search(html)
+        nom = " ".join(m.group(1).split()) if m else ""
+    if not nom:
+        return ""
+    debut = html.find(nom.split()[0]) if nom.split() else 0
+    reste = html[max(0, debut):]
+    societe = MOTIF_SOCIETE_GEVI.search(reste)
+    date = MOTIF_DATE_GEVI.search(reste)
+    acteurs = []
+    for a in MOTIF_ACTEUR_GEVI.findall(reste):
+        a = " ".join(re.sub(r"\(sc\)", " ", a, flags=re.I).split())
+        if a not in acteurs:
+            acteurs.append(a)
+    return {"nom": nom, "studio": " ".join(societe.group(1).split()) if societe else "",
+            "date": date.group(1) if date else "", "acteurs": acteurs}
+
+
+def episode_gevi(cache: Cache, episode: str, etat: dict, lire=None) -> dict | None:
+    return lire_page(cache, f"gevi-episode1:{episode}", f"{GEVI}episode/{episode}", etat, fiche_episode, lire)
+
+
 def fiche_gevi(cache: Cache, video: str, etat: dict, lire=None) -> dict | None:
     return lire_page(cache, f"gevi-film3:{video}", f"{GEVI}video/{video}", etat, fiche_film, lire)
 
@@ -783,6 +822,87 @@ def chercher_films_entiers(scenes: list[dict], propositions: list[dict], corresp
 # Tâche « calculer »
 
 
+def groupes_incomplets(scenes: list[dict], groupes: list[dict], correspondances: dict, cache: Cache,
+                       etat: dict, lire=None) -> list[dict]:
+    """Groupes de Stash auxquels il manque des scènes.
+    - Fiche GEVI du groupe (adresse « video/N » du groupe, sinon celle que citent ses scènes) : les scènes de la fiche
+      dont le numéro n'est pas dans le groupe ; pour chacune, sa page d'épisode (nom, studio, date, acteurs ; photo
+      chargée depuis GEVI par le navigateur). Une page d'épisode n'est lue que pour une scène manquante.
+    - Sans fiche GEVI : trous dans les numéros « Part N » / « Scene N » des scènes du groupe (nom supposé)."""
+    membres: dict[str, list[tuple[dict, int | None]]] = {}
+    for s in scenes:
+        for g in s.get("groups") or []:
+            if g.get("group"):
+                membres.setdefault(str(g["group"]["id"]), []).append((s, g.get("scene_index")))
+    # Scène déjà dans Stash (hors du groupe) qui porte ce numéro de cette fiche GEVI : « Compléter » la rangera.
+    dans_stash = {(str(c.get("video")), int(c["numero"])): sid for sid, c in correspondances.items()
+                  if c.get("video") and c.get("numero") is not None}
+    resultat = []
+    for g in groupes:
+        gid = str(g["id"])
+        liste = [(s, i) for s, i in membres.get(gid, []) if not est_film_entier(s)]
+        if not membres.get(gid):
+            continue
+        video = next((m.group(1) for u in g.get("urls") or [] for m in [re.search(r"gayeroticvideoindex\.com/video/(\d+)", str(u))] if m), None)
+        if not video:
+            votes: dict[str, int] = {}
+            for s, _ in liste:
+                v = (correspondances.get(str(s["id"])) or {}).get("video") or video_gevi(s)
+                if v:
+                    votes[str(v)] = votes.get(str(v), 0) + 1
+            video = max(votes, key=lambda v: (votes[v], v)) if votes else None
+        manquantes, total = [], None
+        if video:
+            fiche = fiche_gevi(cache, video, etat, lire)
+            if not fiche:
+                continue
+            nums = {int(n) for n in fiche.get("acteurs") or {}} | set(fiche.get("scenes", {}).values())
+            if not nums:
+                continue
+            presents = set()
+            for s, i in liste:
+                c = correspondances.get(str(s["id"])) or {}
+                if c.get("numero") is not None and str(c.get("video")) == str(video):
+                    presents.add(int(c["numero"]))
+                elif i:
+                    presents.add(int(i))
+                elif numero_partie(s.get("title")) is not None:
+                    presents.add(numero_partie(s.get("title")))
+            episodes = {num: ep for ep, num in fiche.get("scenes", {}).items()}
+            total = len(nums)
+            for n in sorted(nums - presents):
+                ep = episodes.get(n)
+                detail = episode_gevi(cache, ep, etat, lire) if ep else None
+                manquantes.append({
+                    "numero": n, "source": "gevi",
+                    "nom": (detail or {}).get("nom") or f"Scène {n}",
+                    "studio": (detail or {}).get("studio") or "",
+                    "date": (detail or {}).get("date") or "",
+                    "acteurs": (detail or {}).get("acteurs")
+                    or [" ".join(re.sub(r"\(sc\)", " ", x, flags=re.I).split())
+                        for x in (fiche.get("acteurs") or {}).get(str(n)) or []],
+                    "image": f"{GEVI}images/Episodes/episode{ep}.jpg" if ep else None,
+                    "adresse": f"{GEVI}episode/{ep}" if ep else None,
+                    "scene_stash": dans_stash.get((str(video), n)),
+                })
+        else:
+            nums = sorted({n for s, _ in liste for n in [numero_partie(s.get("title"))] if n is not None})
+            if not nums or nums[-1] > 60:
+                continue
+            total = nums[-1]
+            for n in sorted(set(range(1, nums[-1] + 1)) - set(nums)):
+                manquantes.append({"numero": n, "source": "numeros", "nom": f"{g['name']} Part {n}", "studio": "",
+                                   "date": "", "acteurs": [], "image": None, "adresse": None, "scene_stash": None})
+        if manquantes:
+            resultat.append({
+                "groupe": {"id": gid, "name": g["name"], "studio": ((g.get("studio") or {}).get("name") or "")},
+                "adresse_gevi": f"{GEVI}video/{video}" if video else None,
+                "presentes": len(liste), "total": total, "manquantes": manquantes,
+            })
+    resultat.sort(key=lambda x: (x["groupe"]["studio"].lower(), x["groupe"]["name"].lower()))
+    return resultat
+
+
 def tache_calculer(stash: Connexion, cache: Cache | None = None) -> dict:
     debut = time.time()
     cache = cache or Cache()
@@ -826,8 +946,11 @@ def tache_calculer(stash: Connexion, cache: Cache | None = None) -> dict:
                  "exemple_recherche": etat_gevi.get("exemple_recherche"),
                  "scenes_titre_sans_rapport": sum(1 for p in propositions for sc in p["scenes"]
                                                   if sc["indice"] in ("gevi", "gevi_acteurs"))})
+    incomplets = groupes_incomplets(scenes, groupes, correspondances, cache, etat_gevi)
+    gevi["pages_lues"] = etat_gevi["appels"]
+    gevi["erreurs"] = etat_gevi["erreurs"]
     if gevi["erreurs"]:
-        injoignables.append(f"GEVI ({gevi['erreurs']} erreurs, {gevi['derniere_erreur']})")
+        injoignables.append(f"GEVI ({gevi['erreurs']} erreurs, {gevi.get('derniere_erreur') or etat_gevi.get('derniere_erreur')})")
     cache.enregistrer()
     progression(0.98)
 
@@ -862,7 +985,10 @@ def tache_calculer(stash: Connexion, cache: Cache | None = None) -> dict:
         "sous_le_seuil": films < SEUIL_ABANDON,
         "sauvegarde_faite": False,
     }
-    ecrire_json(FICHIER_PROPOSITIONS, {"resume": resume, "propositions": propositions}, indent=1)
+    resume["groupes_incomplets"] = len(incomplets)
+    resume["scenes_manquantes"] = sum(len(x["manquantes"]) for x in incomplets)
+    ecrire_json(FICHIER_PROPOSITIONS, {"resume": resume, "propositions": propositions, "incomplets": incomplets},
+                indent=1)
     ecrire_resume(resume, propositions)
     progression(1.0)
     return resume
@@ -1286,6 +1412,7 @@ def tache_lire(stash: Connexion) -> dict:
         "version": VERSION,
         "ecritures": bool(lire_reglages(stash).get("ecritures")),
         "resume": donnees.get("resume"),
+        "incomplets": donnees.get("incomplets") or [],
         "propositions": [p for p in propositions if p["cle"] not in refus and p["cle"] not in faites],
         "refusees": sorted(({"cle": k, **v, "encore_proposee": k in cles} for k, v in refus.items()),
                            key=lambda r: (r.get("studio") or "", r.get("titre") or "")),

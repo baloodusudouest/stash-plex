@@ -901,3 +901,77 @@ def test_reunion_a_la_main_pas_reproposee_apres_recalcul(isole):
     r2 = bobine.tache_creer(stash, {"ecritures": True}, {"cle": props[0]["cle"]})
     assert r2["groupe_id"] == r["groupe_id"] and r2["scenes_ajoutees"] == ["6"]
     assert sum("groupCreate" in t for t, _ in stash.ecritures) == 1
+
+
+# --- groupes incomplets (0.8.0) -----------------------------------------------------------------------------------
+
+PAGE_EPISODE_INC = """<html><head><title>Film Inventé: Episode 3: Gay Erotic Video Index</title></head><body>
+<h1 class="text-center text-3xl">Online Episode</h1>
+<h1 class="w-full font-titil text-xl">La Rencontre au Port        </h1>
+<div class="w-full text-lg font-bold"> <a href='company/1'>Studio Imaginaire</a> </div>
+<div><span class="text-yellow-300">Date:</span> 2021-03-04 </div>
+<table><tr><td><a href='performer/1'><span class='whitespace-nowrap'>Acteur Un</span></a></td></tr>
+<tr><td><a href='performer/2'><span class='whitespace-nowrap'>Acteur Deux (sc)</span></a></td></tr></table>
+<div>Found in this movie:</div><a href='/video/700'>Film Inventé</a></body></html>"""
+
+PAGE_FILM_INC = """<html><head><title>Film Inventé: Gay Erotic Video Index</title></head><body>
+<span> Scene 1:</span> <a href='performer/1'><span>Acteur Un</span></a> <a href='episode/901'><img></a>
+<span> Scene 2:</span> <a href='performer/3'><span>Acteur Trois</span></a> <a href='episode/902'><img></a>
+<span> Scene 3:</span> <a href='performer/2'><span>Acteur Deux (sc)</span></a> <a href='episode/903'><img></a>
+</body></html>"""
+
+
+def test_fiche_episode():
+    f = bobine.fiche_episode(PAGE_EPISODE_INC)
+    assert f == {"nom": "La Rencontre au Port", "studio": "Studio Imaginaire", "date": "2021-03-04",
+                 "acteurs": ["Acteur Un", "Acteur Deux"]}
+
+
+def groupe_scene(s, gid, nom, index):
+    s["groups"] = [{"group": {"id": gid, "name": nom}, "scene_index": index}]
+    return s
+
+
+def test_incomplet_par_gevi():
+    sc = [groupe_scene(scene(1, "Premier Morceau", urls=["https://gayeroticvideoindex.com/episode/901"]), "50", "Film Inventé", 1),
+          groupe_scene(scene(2, "Deuxième Morceau"), "50", "Film Inventé", 2),
+          scene(3, "Morceau Isolé", urls=["https://gayeroticvideoindex.com/episode/903"])]
+    groupes = [{"id": "50", "name": "Film Inventé", "urls": ["https://gayeroticvideoindex.com/video/700"],
+                "studio": {"id": "1", "name": "Studio Alpha"}}]
+    corr = {"3": {"titre": "Film Inventé", "numero": 3, "video": "700", "indice": "gevi"}}
+    lus = []
+
+    def lire(url):
+        lus.append(url)
+        return PAGE_FILM_INC if "/video/" in url else PAGE_EPISODE_INC
+    r = bobine.groupes_incomplets(sc, groupes, corr, bobine.Cache(), {"appels": 0, "erreurs": 0}, lire)
+    assert len(r) == 1 and r[0]["total"] == 3 and r[0]["presentes"] == 2
+    m = r[0]["manquantes"]
+    assert [x["numero"] for x in m] == [3]
+    assert m[0]["nom"] == "La Rencontre au Port" and m[0]["acteurs"] == ["Acteur Un", "Acteur Deux"]
+    assert m[0]["image"] == "https://gayeroticvideoindex.com/images/Episodes/episode903.jpg"
+    assert m[0]["adresse"] == "https://gayeroticvideoindex.com/episode/903" and m[0]["scene_stash"] == "3"
+    assert lus == ["https://gayeroticvideoindex.com/video/700", "https://gayeroticvideoindex.com/episode/903"]
+
+
+def test_incomplet_par_trous_de_numeros():
+    sc = [groupe_scene(scene(i, f"Voyage Part {i}"), "60", "Voyage", i) for i in (1, 2, 4)]
+    r = bobine.groupes_incomplets(sc, [{"id": "60", "name": "Voyage", "studio": None}], {}, bobine.Cache(),
+                                  {"appels": 0, "erreurs": 0}, lambda u: pytest.fail("pas de GEVI"))
+    assert [(x["numero"], x["nom"], x["source"]) for x in r[0]["manquantes"]] == [(3, "Voyage Part 3", "numeros")]
+
+
+def test_groupe_complet_absent():
+    sc = [groupe_scene(scene(i, f"Voyage Part {i}"), "60", "Voyage", i) for i in (1, 2, 3)]
+    assert bobine.groupes_incomplets(sc, [{"id": "60", "name": "Voyage"}], {}, bobine.Cache(),
+                                     {"appels": 0, "erreurs": 0}) == []
+
+
+def test_calcul_rend_les_incomplets(isole):
+    sc = [groupe_scene(scene(i, f"Voyage Part {i}"), "60", "Voyage", i) for i in (1, 3)]
+    stash = preparer(isole, sc)
+    stash.groupes["60"] = {"id": "60", "name": "Voyage", "studio": {"id": "1", "name": "Studio Alpha"}, "urls": []}
+    bobine.tache_calculer(stash, bobine.Cache())
+    page = bobine.tache_lire(stash)
+    assert page["resume"]["groupes_incomplets"] == 1
+    assert page["incomplets"][0]["manquantes"][0]["nom"] == "Voyage Part 2"

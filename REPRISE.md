@@ -12,6 +12,7 @@
 - 0.4.1 mesurée en vrai : 708 films (597 sûrs), 607/851 films entiers trouvés sur GEVI.
 - 0.5.0 = **étape 3** : page « Regroupements » (`/plugin/bobine`, `bobine.js`, `bobine.css`), opérations `lire`, `creer` (scènes et positions choisies), `creer_lot`, `refuser`, `ne_plus_refuser`, `annuler` (numéro) ; refus dans `refus.json`. **Essayée en vrai le 06/12** (page, création avec choix, annulation, refus, lot d'un studio, état sans écritures : OK).
 - Reste à relever : nombre d'appels reçus par stash-plex pendant un lot (hook PlexSync).
+- 0.8.0 : onglet « Incomplets » (scènes manquantes des groupes : fiche GEVI + page de chaque épisode manquant, sinon trous dans les Part N). Jamais lancée en vrai : lecture de la page d'épisode vérifiée sur un exemple seulement ; photos chargées directement depuis GEVI (refus possible si GEVI bloque les images appelées d'ailleurs).
 - 0.7.1 : après un recalcul, un film créé revient en « Compléter » si une scène s'ajoute ; groupe réuni à la main retrouvé par ses scènes (pas de second groupe). Jamais lancée en vrai.
 - 0.7.0 : liens GEVI ↗ (film sur la carte, épisode sur chaque scène), adresse GEVI ajoutée aux URLs du groupe créé ; jamais lancée en vrai (recalcul nécessaire).
 - 0.6.0 : réunion automatique des studios du même réseau (studio parent, numéros sans chevauchement) et réunion à la main sur la page (« Réunir avec… »). **Jamais lancée sur le vrai Stash** ; si les deux sites n'ont pas de studio parent dans Stash, seule la réunion à la main s'applique.

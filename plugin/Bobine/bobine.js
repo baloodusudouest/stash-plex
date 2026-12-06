@@ -1,4 +1,4 @@
-// Bobine 0.7.0 — page « Regroupements » dans Stash (/plugin/bobine).
+// Bobine 0.8.0 — page « Regroupements » dans Stash (/plugin/bobine).
 // Sans JSX ni outil de construction : React de Stash par PluginApi.React.createElement.
 // Toutes les écritures passent par le script Python (runPluginOperation / runPluginTask) et ses garde-fous :
 // réglage « Autoriser les écritures », sauvegarde de la base avant la première écriture, journal des créations.
@@ -316,6 +316,67 @@
   }
 
   // ---------------------------------------------------------------------------------------------------------
+  // Onglet « Incomplets » : groupes de Stash auxquels il manque des scènes (fiche GEVI, ou trous dans les Part N).
+
+  function Incomplets(props) {
+    const { incomplets, calcule } = props;
+    const [recherche, setRecherche] = useState("");
+    const q = normaliser(recherche.trim());
+    const liste = q
+      ? incomplets.filter((g) => normaliser([g.groupe.name, g.groupe.studio].concat(
+          g.manquantes.map((m) => [m.nom, m.studio].concat(m.acteurs).join(" "))).join(" ")).includes(q))
+      : incomplets;
+    if (!incomplets.length) {
+      return h("div", { className: "bobine-vide" },
+        calcule ? "Aucun groupe incomplet au dernier calcul (ou calcul fait avant Bobine 0.8.0 : « Recalculer »)."
+          : "Lancer « Recalculer » pour chercher les groupes incomplets.");
+    }
+    const manquantes = incomplets.reduce((n, g) => n + g.manquantes.length, 0);
+    return h(
+      "div",
+      null,
+      h("div", { className: "bobine-filtres" },
+        h("input", { type: "search", className: "form-control text-input", placeholder: "Chercher un groupe, une scène, un acteur…",
+          value: recherche, onChange: (e) => setRecherche(e.target.value) }),
+        h("span", { className: "bobine-compte" }, `${incomplets.length} groupes, ${manquantes} scènes manquantes`)),
+      liste.map((g) =>
+        h("div", { key: g.groupe.id, className: "bobine-carte" },
+          h("div", { className: "bobine-carte-tete" },
+            h(Link, { to: `/groups/${g.groupe.id}`, className: "bobine-titre" }, g.groupe.name),
+            g.adresse_gevi
+              ? h("a", { className: "bobine-lien-gevi", href: g.adresse_gevi, target: "_blank", rel: "noopener noreferrer",
+                  title: "fiche GEVI du film (nouvel onglet)" }, "GEVI ↗")
+              : null,
+            h("div", { className: "bobine-pastilles" },
+              g.groupe.studio ? pastille(g.groupe.studio) : null,
+              pastille(g.total ? `${g.presentes} scène${g.presentes > 1 ? "s" : ""} sur ${g.total}` : `${g.presentes} scènes`, "info"),
+              pastille(`${g.manquantes.length} manquante${g.manquantes.length > 1 ? "s" : ""}`, "attention"))),
+          h("table", { className: "bobine-scenes" },
+            h("tbody", null, g.manquantes.map((m) =>
+              h("tr", { key: m.numero },
+                h("td", { className: "bobine-vignette" },
+                  m.image
+                    ? h("a", { href: m.adresse || m.image, target: "_blank", rel: "noopener noreferrer" },
+                        h("img", { src: m.image, loading: "lazy", alt: "", referrerPolicy: "no-referrer" }))
+                    : h("div", { className: "bobine-sans-photo" }, "?")),
+                h("td", { className: "bobine-scene" },
+                  m.adresse
+                    ? h("a", { href: m.adresse, target: "_blank", rel: "noopener noreferrer" }, m.nom)
+                    : h("span", null, m.nom),
+                  h("div", { className: "bobine-details" },
+                    [m.studio, m.date, m.acteurs && m.acteurs.length ? m.acteurs.join(", ") : null].filter(Boolean).join(" · ")),
+                  h("div", { className: "bobine-pastilles" },
+                    m.source === "numeros" ? pastille("nom supposé", "neutre", "trou dans les numéros Part N du groupe") : pastille("GEVI"),
+                    m.scene_stash
+                      ? h("a", { className: "bobine-pastille bobine-ok", href: adresse(`/scenes/${m.scene_stash}`),
+                          target: "_blank", rel: "noopener", title: "cette scène est dans Stash mais pas dans le groupe" },
+                          "déjà dans Stash ↗")
+                      : null)),
+                h("td", { className: "bobine-position" },
+                  h("label", null, "position", h("span", { className: "bobine-numero" }, m.numero))))))))));
+  }
+
+  // ---------------------------------------------------------------------------------------------------------
   // Page
 
   function Page() {
@@ -524,6 +585,7 @@
     const resume = donnees && donnees.resume;
     const refusees = (donnees && donnees.refusees) || [];
     const creations = (donnees && donnees.creations) || [];
+    const incomplets = (donnees && donnees.incomplets) || [];
     const sures = propositions.filter((p) => p.sure).length;
     const tousOuverts = !!recherche.trim() || studios.length <= 3;
 
@@ -564,6 +626,7 @@
       [
         ["propositions", `Propositions (${propositions.length})`],
         ["refusees", `Refusées (${refusees.length})`],
+        ["incomplets", `Incomplets (${incomplets.length})`],
         ["creees", `Créées par Bobine (${creations.filter((c) => !c.annulee).length})`],
       ].map(([cle, libelle]) =>
         h("li", { className: "nav-item", key: cle },
@@ -608,6 +671,8 @@
               }))
           : h("div", { className: "bobine-vide" }, resume ? "Rien à proposer." : "Lancer « Recalculer » pour chercher les films.")
       );
+    } else if (onglet === "incomplets") {
+      corps = h(Incomplets, { incomplets, calcule: !!resume });
     } else if (onglet === "refusees") {
       corps = refusees.length
         ? h("table", { className: "table table-sm bobine-liste" },

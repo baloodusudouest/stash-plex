@@ -1,4 +1,4 @@
-/* Bobine 0.7.0 — page « Regroupements ». Couleurs reprises du thème de Stash (variables Bootstrap) quand elles
+/* Bobine 0.8.0 — page « Regroupements ». Couleurs reprises du thème de Stash (variables Bootstrap) quand elles
    existent ; repli sombre sinon. Tout est préfixé « bobine- » pour ne rien toucher dans le reste de Stash. */
 
 .bobine-page {
@@ -226,6 +226,23 @@ a.bobine-pastille:hover {
   background: rgba(0, 0, 0, 0.3);
 }
 
+.bobine-sans-photo {
+  width: 100px;
+  aspect-ratio: 16 / 9;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 0.25rem;
+  background: rgba(0, 0, 0, 0.3);
+  color: var(--text-muted, #a0a8b0);
+}
+
+.bobine-numero {
+  font-size: 1.1rem;
+  font-weight: 600;
+  color: var(--body-color, #f5f8fa);
+}
+
 .bobine-scene {
   overflow-wrap: anywhere;
 }
@@ -291,7 +308,12 @@ a.bobine-pastille:hover {
 /* Téléphone : la vignette passe sous la case, la position reste à droite, rien ne déborde. */
 @media (max-width: 576px) {
   .bobine-vignette {
-    display: none;
+    width: 76px;
+  }
+
+  .bobine-vignette img,
+  .bobine-sans-photo {
+    width: 68px;
   }
 
   .bobine-position {
@@ -304,5 +326,9 @@ a.bobine-pastille:hover {
 
   .bobine-liste {
     font-size: 0.85rem;
+  }
+
+  .bobine-scene .bobine-pastille {
+    white-space: normal;
   }
 }
