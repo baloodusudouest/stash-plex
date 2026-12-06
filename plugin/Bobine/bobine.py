@@ -1,5 +1,10 @@
 """Bobine : propose de ranger en Groupes de Stash les scènes d'un même film.
 
+Version 1.0.0 : fiche du groupe remplie quand le film est connu (seulement les champs vides, choix du 06/12/2026) :
+réalisateur et résumé de la fiche GEVI (sinon IAFD), adresses GEVI et IAFD ajoutées, tags = tous les tags des scènes
+du groupe, pochettes ; à la création, quand Bobine complète un groupe, et par le bouton « Compléter les fiches des
+groupes » (opération « fiches », ex-« pochettes ») pour les groupes existants.
+
 Version 0.9.0 : pochette du groupe quand le film entier n'est pas dans Stash : avant et arrière de la fiche GEVI du
 film, sinon la jaquette du scraper IAFD ; opération « pochettes » (bouton de la page) qui ajoute les pochettes aux
 groupes existants qui n'en ont pas (jamais une pochette remplacée).
@@ -56,6 +61,7 @@ Stash lance le script avec, sur l'entrée standard, un JSON : {"server_connectio
 from __future__ import annotations
 
 import base64
+import html
 import json
 import os
 import re
@@ -67,7 +73,7 @@ import urllib.parse
 import urllib.request
 from datetime import datetime, timezone
 
-VERSION = "0.9.0"
+VERSION = "1.0.0"
 ID_PLUGIN = "Bobine"
 DOSSIER = os.path.dirname(os.path.abspath(__file__))
 FICHIER_PROPOSITIONS = os.path.join(DOSSIER, "propositions.json")
@@ -303,14 +309,15 @@ REQ_REGLAGES = "query R($p: [ID!]) { configuration { plugins(include: $p) } }"
 REQ_SCENES = (
     "query Scenes($p: Int!, $n: Int!) { findScenes(filter: {page: $p, per_page: $n, sort: \"id\", direction: ASC})"
     " { count scenes { id title date studio { id name parent_studio { id name } } urls files { path duration }"
-    " groups { group { id name } scene_index } performers { name } } } }"
+    " groups { group { id name } scene_index } performers { name } tags { id } } } }"
 )
 REQ_GROUPES = ("query { findGroups(filter: {per_page: -1}) { groups { id name urls studio { id name }"
-               " front_image_path back_image_path } } }")
+               " front_image_path back_image_path director synopsis tags { id } } } }")
 REQ_GROUPE_URL = "query GroupeURL($u: String!) { scrapeGroupURL(url: $u) { name } }"
 REQ_GROUPE_URL_COMPLET = ("query GroupeURL($u: String!) { scrapeGroupURL(url: $u) { name duration date director"
                           " synopsis urls front_image back_image } }")
-REQ_GROUPE_IMAGES = "query G($id: ID!) { findGroup(id: $id) { id name front_image_path back_image_path } }"
+REQ_GROUPE_FICHE = ("query G($id: ID!) { findGroup(id: $id) { id name front_image_path back_image_path director"
+                    " synopsis urls tags { id } } }")
 REQ_GROUPE = ("query G($id: ID!) { findGroup(id: $id) { id name studio { id } scene_count"
               " scenes { id } } }")
 REQ_GROUPES_NOM = ("query N($n: String!) { findGroups(group_filter: {name: {value: $n, modifier: EQUALS}},"
@@ -320,7 +327,7 @@ MUT_SAUVEGARDE = "mutation { backupDatabase(input: {download: false}) }"
 MUT_GROUPE = "mutation C($i: GroupCreateInput!) { groupCreate(input: $i) { id name } }"
 MUT_SCENE = "mutation U($i: SceneUpdateInput!) { sceneUpdate(input: $i) { id } }"
 MUT_DETRUIRE = "mutation D($i: GroupDestroyInput!) { groupDestroy(input: $i) }"
-MUT_POCHETTE = "mutation P($i: GroupUpdateInput!) { groupUpdate(input: $i) { id } }"
+MUT_FICHE = "mutation P($i: GroupUpdateInput!) { groupUpdate(input: $i) { id } }"
 
 
 def lire_scenes(stash: Connexion, part_progression: float = 0.4) -> list[dict]:
@@ -380,6 +387,7 @@ def resume_scene(s: dict, indice: str, numero: int | None = None) -> dict:
         "groupes": [g["group"]["name"] for g in s.get("groups") or [] if g.get("group")],
         "studio": (s.get("studio") or {}).get("name") or "",
         "gevi": adresse(s, MOTIF_GEVI),
+        "tags": [str(x["id"]) for x in s.get("tags") or []],
     }
 
 
@@ -694,17 +702,48 @@ def fiche_episode(html: str) -> dict | str:
 MOTIF_POCHETTE_GEVI = re.compile(r"""image=['"](images/Covers/[^'"]*?video(\d+)(b?)\.jpg)['"]""", re.I)
 
 
-def pochettes_film(html: str) -> dict | str:
-    """Pochettes de la page GEVI d'un film (vu le 06/12/2026 : attribut image='images/Covers/<n>/video<N>.jpg', et
-    …<N>b.jpg pour l'arrière) : adresses complètes {avant, arriere}."""
-    vues = {}
+MOTIF_REALISATEUR_GEVI = re.compile(r"""href=['"](?:https?://(?:www\.)?gayeroticvideoindex\.com)?/?director/\d+['"][^>]*>\s*([^<]{2,80})<""", re.I)
+
+
+def texte_html(fragment: str) -> str:
+    sans = re.sub(r"<br\s*/?>|</p>", "\n", fragment, flags=re.I)
+    sans = re.sub(r"<[^>]+>", " ", sans)
+    lignes = [" ".join(html.unescape(x).split()) for x in sans.split("\n")]
+    return "\n\n".join(x for x in lignes if x)
+
+
+def details_film(html: str) -> dict | str:
+    """Page GEVI d'un film (vu le 06/12/2026) : pochettes (attribut image='images/Covers/<n>/video<N>.jpg', …b.jpg
+    pour l'arrière), réalisateurs (« Production Credits », liens director/N), résumé (paragraphes qui suivent
+    « Description source: », avant la liste des scènes)."""
+    res: dict = {}
     for chemin, _num, b in MOTIF_POCHETTE_GEVI.findall(html):
-        vues.setdefault("arriere" if b else "avant", GEVI + chemin)
-    return vues if vues else ""
+        res.setdefault("arriere" if b else "avant", GEVI + chemin)
+    debut = html.find("Production Credits")
+    if debut >= 0:
+        bloc = html[debut:debut + 3000]
+        fin = bloc.find("<section")
+        noms_r = []
+        for n in MOTIF_REALISATEUR_GEVI.findall(bloc[:fin] if fin > 0 else bloc):
+            n = " ".join(n.split())
+            if n not in noms_r:
+                noms_r.append(n)
+        if noms_r:
+            res["realisateurs"] = noms_r
+    debut = html.find("Description source")
+    if debut >= 0:
+        bloc = html[debut:]
+        fin = min([i for i in (bloc.find("<!-- scenes"), bloc.find('id="scenes"'), bloc.find("Scene source")) if i > 0]
+                  or [len(bloc)])
+        paras = re.findall(r"<p\b[^>]*class=['\"]mb-2['\"][^>]*>(.*?)(?=<p\b|</div>)", bloc[:fin], re.S | re.I)
+        resume = "\n\n".join(x for x in (texte_html(p_) for p_ in paras) if x)
+        if resume:
+            res["resume"] = resume
+    return res if res else ""
 
 
-def pochettes_gevi(cache: Cache, video: str, etat: dict, lire=None) -> dict | None:
-    return lire_page(cache, f"gevi-pochettes1:{video}", f"{GEVI}video/{video}", etat, pochettes_film, lire)
+def details_gevi(cache: Cache, video: str, etat: dict, lire=None) -> dict | None:
+    return lire_page(cache, f"gevi-details1:{video}", f"{GEVI}video/{video}", etat, details_film, lire)
 
 
 def image_externe(url: str, lire_octets=None) -> str | None:
@@ -1008,9 +1047,10 @@ def groupes_incomplets(scenes: list[dict], groupes: list[dict], correspondances:
     return resultat
 
 
-def groupes_sans_pochette(scenes: list[dict], groupes: list[dict], correspondances: dict) -> list[dict]:
-    """Groupes de Stash sans image avant (Stash l'indique par « default=true » dans front_image_path), avec leur fiche
-    GEVI et leur fiche IAFD quand on les connaît : l'opération « pochettes » les complète."""
+def groupes_a_completer(scenes: list[dict], groupes: list[dict], correspondances: dict) -> list[dict]:
+    """Groupes de Stash dont la fiche peut gagner quelque chose : sans image avant (« default=true » dans
+    front_image_path) ou arrière, sans réalisateur, sans résumé, sans l'adresse GEVI connue (avec une fiche GEVI ou
+    IAFD), ou à qui manquent des tags de ses scènes. L'opération « fiches » les complète."""
     membres: dict[str, list[dict]] = {}
     for s in scenes:
         for g in s.get("groups") or []:
@@ -1018,16 +1058,22 @@ def groupes_sans_pochette(scenes: list[dict], groupes: list[dict], correspondanc
                 membres.setdefault(str(g["group"]["id"]), []).append(s)
     res = []
     for g in groupes:
-        if "default=true" not in str(g.get("front_image_path") or ""):
-            continue
         ses_scenes = [s for s in membres.get(str(g["id"]), []) if not est_film_entier(s)]
         video = video_du_groupe(g, ses_scenes, correspondances)
         iafd = next((str(u) for u in g.get("urls") or [] if MOTIF_IAFD.match(str(u))), None) or \
             next((adresse(s, MOTIF_IAFD) for s in membres.get(str(g["id"]), []) if est_film_entier(s)
                   and adresse(s, MOTIF_IAFD)), None)
-        if video or iafd:
+        deja = {str(x["id"]) for x in g.get("tags") or []}
+        tags = list(dict.fromkeys(str(x["id"]) for s in membres.get(str(g["id"]), []) for x in s.get("tags") or []
+                                  if str(x["id"]) not in deja))
+        manque_fiche = (video or iafd) and (
+            "default=true" in str(g.get("front_image_path") or "") or not g.get("back_image_path")
+            or not (g.get("director") or "").strip() or not (g.get("synopsis") or "").strip()
+            or (video and f"{GEVI}video/{video}" not in (g.get("urls") or [])))
+        if manque_fiche or tags:
             res.append({"id": str(g["id"]), "name": g["name"], "studio": (g.get("studio") or {}).get("name") or "",
-                        "adresse_gevi": f"{GEVI}video/{video}" if video else None, "adresse_iafd": iafd})
+                        "adresse_gevi": f"{GEVI}video/{video}" if video else None, "adresse_iafd": iafd,
+                        "tags": tags})
     return res
 
 
@@ -1116,12 +1162,12 @@ def tache_calculer(stash: Connexion, cache: Cache | None = None) -> dict:
         "sous_le_seuil": films < SEUIL_ABANDON,
         "sauvegarde_faite": False,
     }
-    sans_pochette = groupes_sans_pochette(scenes, groupes, correspondances)
-    resume["groupes_sans_pochette"] = len(sans_pochette)
+    a_completer = groupes_a_completer(scenes, groupes, correspondances)
+    resume["groupes_a_completer"] = len(a_completer)
     resume["groupes_incomplets"] = len(incomplets)
     resume["scenes_manquantes"] = sum(len(x["manquantes"]) for x in incomplets)
     ecrire_json(FICHIER_PROPOSITIONS, {"resume": resume, "propositions": propositions, "incomplets": incomplets,
-                                       "sans_pochette": sans_pochette}, indent=1)
+                                       "a_completer": a_completer}, indent=1)
     ecrire_resume(resume, propositions)
     progression(1.0)
     return resume
@@ -1335,25 +1381,68 @@ def sauvegarder_si_besoin(stash: Connexion, donnees: dict) -> None:
     ecrire_json(FICHIER_PROPOSITIONS, donnees, indent=1)
 
 
-def pochettes(adresse_gevi: str | None, fiche_iafd: dict | None, cache: Cache | None = None,
-              lire=None, lire_octets=None) -> dict:
-    """{front_image, back_image} (adresses de données) : pochettes de la fiche GEVI du film, sinon images données par
-    le scraper IAFD de Stash (`fiche_iafd`, déjà en base64)."""
-    images = {}
+def remplir_fiche(actuel: dict, adresse_gevi: str | None, fiche_iafd: dict | None, tags: list[str],
+                  cache: Cache | None = None, lire=None, lire_octets=None) -> dict:
+    """Champs à poser sur un groupe (création : `actuel` vide ; groupe existant : sa fiche). Seulement les champs
+    vides (choix du 06/12/2026) : réalisateur et résumé de la fiche GEVI, sinon IAFD ; adresses GEVI et IAFD
+    ajoutées aux siennes ; tags des scènes ajoutés aux siens ; pochettes avant et arrière (GEVI, sinon IAFD)."""
+    fiche_iafd = fiche_iafd or {}
+    details: dict = {}
     m = re.search(r"/video/(\d+)", adresse_gevi or "")
     if m:
         cache_ = cache or Cache()
-        vues = pochettes_gevi(cache_, m.group(1), {"appels": 0, "erreurs": 0}, lire) or {}
+        details = details_gevi(cache_, m.group(1), {"appels": 0, "erreurs": 0}, lire) or {}
         if cache is None:
             cache_.enregistrer()
-        if vues.get("avant"):
-            images["front_image"] = image_externe(vues["avant"], lire_octets)
-        if vues.get("arriere"):
-            images["back_image"] = image_externe(vues["arriere"], lire_octets)
-    for cle in ("front_image", "back_image"):
-        if not images.get(cle) and (fiche_iafd or {}).get(cle):
-            images[cle] = fiche_iafd[cle]
-    return {k: v for k, v in images.items() if v}
+    champs: dict = {}
+    if not (actuel.get("director") or "").strip():
+        r = ", ".join(details.get("realisateurs") or []) or (fiche_iafd.get("director") or "").strip()
+        if r:
+            champs["director"] = r
+    if not (actuel.get("synopsis") or "").strip():
+        r = details.get("resume") or (fiche_iafd.get("synopsis") or "").strip()
+        if r:
+            champs["synopsis"] = r
+    urls = list(actuel.get("urls") or [])
+    for u in list(fiche_iafd.get("urls") or []) + ([adresse_gevi] if adresse_gevi else []):
+        if u and u not in urls:
+            urls.append(u)
+    if urls != list(actuel.get("urls") or []):
+        champs["urls"] = urls
+    deja = [str(x["id"]) for x in actuel.get("tags") or []]
+    tous = deja + [x for x in dict.fromkeys(str(x) for x in tags) if x not in deja]
+    if tous != deja:
+        champs["tag_ids"] = tous
+    sans_avant = not actuel or "default=true" in str(actuel.get("front_image_path") or "")
+    if sans_avant and not actuel.get("_avant_pose"):
+        img = image_externe(details["avant"], lire_octets) if details.get("avant") else None
+        img = img or fiche_iafd.get("front_image")
+        if img:
+            champs["front_image"] = img
+    if not actuel.get("back_image_path"):
+        img = image_externe(details["arriere"], lire_octets) if details.get("arriere") else None
+        img = img or fiche_iafd.get("back_image")
+        if img:
+            champs["back_image"] = img
+    return champs
+
+
+def completer_fiche(stash: Connexion, gid: str, adresse_gevi: str | None, adresse_iafd: str | None,
+                    tags: list[str], cache: Cache | None = None) -> list[str]:
+    """Remplit les champs vides d'un groupe existant (relu juste avant) ; rend les noms des champs posés."""
+    actuel = stash.requete(REQ_GROUPE_FICHE, {"id": gid}).get("findGroup")
+    if not actuel:
+        return []
+    fiche_iafd = {}
+    if adresse_iafd:
+        try:
+            fiche_iafd = stash.requete(REQ_GROUPE_URL_COMPLET, {"u": adresse_iafd}).get("scrapeGroupURL") or {}
+        except Injoignable:
+            fiche_iafd = {}
+    champs = remplir_fiche(actuel, adresse_gevi, fiche_iafd, tags, cache)
+    if champs:
+        stash.ecrire(MUT_FICHE, {"i": {"id": gid, **champs}})
+    return sorted(champs)
 
 
 def creer_proposition(stash: Connexion, p: dict, scenes: list[dict], origine: str) -> dict:
@@ -1370,6 +1459,8 @@ def creer_proposition(stash: Connexion, p: dict, scenes: list[dict], origine: st
     if meme:
         groupe = meme[0]
         ajoutees = ajouter_scenes(stash, groupe["id"], scenes)
+        completer_fiche(stash, str(groupe["id"]), p.get("adresse_gevi"), p.get("adresse_iafd"),
+                        [x for sc in scenes for x in sc.get("tags") or []])
         entree = {"groupe_id": str(groupe["id"]), "nom": groupe["name"], "cree": False, "scenes_ajoutees": ajoutees}
         message = f"groupe « {groupe['name']} » ({groupe['id']}) complété : {len(ajoutees)} scènes ajoutées"
     else:
@@ -1378,10 +1469,12 @@ def creer_proposition(stash: Connexion, p: dict, scenes: list[dict], origine: st
         date = (entier or {}).get("date") or next((sc["date"] for sc in scenes if sc.get("date")), "")
         if date:
             entree_groupe["date"] = date
+        avant_pose = False
         if entier:
             image = stash.image(f"/scene/{entier['id']}/screenshot")
             if image:
                 entree_groupe["front_image"] = image
+                avant_pose = True
         f = {}
         if p.get("adresse_iafd"):
             # Scraper de groupe : seulement les champs vides ; jamais son nom ni son studio.
@@ -1389,22 +1482,18 @@ def creer_proposition(stash: Connexion, p: dict, scenes: list[dict], origine: st
                 f = stash.requete(REQ_GROUPE_URL_COMPLET, {"u": p["adresse_iafd"]}).get("scrapeGroupURL") or {}
             except Injoignable:
                 f = {}
-            for cle_s, cle_g in (("synopsis", "synopsis"), ("director", "director")):
-                if f.get(cle_s) and not entree_groupe.get(cle_g):
-                    entree_groupe[cle_g] = f[cle_s]
-            if f.get("urls"):
-                entree_groupe["urls"] = f["urls"]
             if duree_en_secondes(f.get("duration")):
                 entree_groupe["duration"] = duree_en_secondes(f.get("duration"))
             if f.get("date") and not entree_groupe.get("date"):
                 entree_groupe["date"] = f["date"]
-        # Pochettes (choix du 06/12/2026) : avant = film entier, sinon GEVI, sinon IAFD ; arrière = GEVI, sinon IAFD.
-        images = pochettes(p.get("adresse_gevi"), f)
-        for cle_i in ("front_image", "back_image"):
-            if images.get(cle_i) and not entree_groupe.get(cle_i):
-                entree_groupe[cle_i] = images[cle_i]
-        if p.get("adresse_gevi") and p["adresse_gevi"] not in entree_groupe.get("urls", []):
-            entree_groupe["urls"] = list(entree_groupe.get("urls") or []) + [p["adresse_gevi"]]
+        # Fiche : réalisateur, résumé, adresses, tags des scènes, pochettes (avant = film entier, sinon GEVI, sinon
+        # IAFD ; arrière = GEVI, sinon IAFD).
+        champs = remplir_fiche({"_avant_pose": avant_pose} if avant_pose else {}, p.get("adresse_gevi"), f,
+                               [x for sc in scenes for x in sc.get("tags") or []])
+        if avant_pose:
+            champs.pop("front_image", None)
+        for cle_c, valeur in champs.items():
+            entree_groupe.setdefault(cle_c, valeur)
         groupe = stash.ecrire(MUT_GROUPE, {"i": entree_groupe}).get("groupCreate") or {}
         if not groupe.get("id"):
             raise Injoignable("Stash n'a pas rendu le groupe créé")
@@ -1491,54 +1580,45 @@ def tache_creer_lot(stash: Connexion, reglages: dict, args: dict) -> dict:
     return {"message": message, "faits": faits, "echecs": echecs}
 
 
-def tache_pochettes(stash: Connexion, reglages: dict) -> dict:
-    """Ajoute les pochettes aux groupes du dernier calcul qui n'en avaient pas (revérifié juste avant ; avant et
-    arrière, seulement les images absentes ; jamais une pochette remplacée)."""
+def tache_fiches(stash: Connexion, reglages: dict) -> dict:
+    """Complète la fiche des groupes du dernier calcul (relus juste avant ; seulement les champs vides, tags et
+    adresses ajoutés ; jamais une pochette, un réalisateur ou un résumé remplacés)."""
     stash.ecritures_autorisees = bool(reglages.get("ecritures"))
     donnees = lire_calcul()
-    liste = donnees.get("sans_pochette") or []
+    liste = donnees.get("a_completer") or []
     if not liste:
-        raise Refus("aucun groupe sans pochette au dernier calcul")
+        raise Refus("aucune fiche de groupe à compléter au dernier calcul")
     if not stash.ecritures_autorisees:
         raise Refus("« Autoriser les écritures » n'est pas coché dans les réglages de Bobine")
     sauvegarder_si_besoin(stash, donnees)
     cache = Cache()
-    faits, sans = [], []
+    faits, rien, pannes = [], [], 0
     for i, g in enumerate(liste):
         progression((i + 1) / len(liste))
         try:
-            actuel = stash.requete(REQ_GROUPE_IMAGES, {"id": g["id"]}).get("findGroup")
-        except Injoignable:
-            sans.append(g["name"])
+            champs = completer_fiche(stash, g["id"], g.get("adresse_gevi"), g.get("adresse_iafd"), g.get("tags") or [],
+                                     cache)
+            pannes = 0
+        except Injoignable as e:
+            journal("w", f"Bobine : fiche « {g['name']} » — Stash injoignable ({e})")
+            rien.append(g["name"])
+            pannes += 1
+            if pannes >= 3:
+                journal("e", "Bobine : fiches arrêtées après 3 erreurs de Stash de suite")
+                break
             continue
-        if not actuel or "default=true" not in str(actuel.get("front_image_path") or ""):
-            continue                                      # supprimé, ou pochette posée entre-temps
-        fiche_iafd = {}
-        if g.get("adresse_iafd"):
-            try:
-                fiche_iafd = stash.requete(REQ_GROUPE_URL_COMPLET, {"u": g["adresse_iafd"]}).get("scrapeGroupURL") or {}
-            except Injoignable:
-                fiche_iafd = {}
-        images = pochettes(g.get("adresse_gevi"), fiche_iafd, cache)
-        entree = {"id": g["id"]}
-        if images.get("front_image"):
-            entree["front_image"] = images["front_image"]
-        if images.get("back_image") and not actuel.get("back_image_path"):
-            entree["back_image"] = images["back_image"]
-        if len(entree) == 1:
-            sans.append(g["name"])
-            continue
-        stash.ecrire(MUT_POCHETTE, {"i": entree})
-        faits.append(g["name"])
+        (faits if champs else rien).append(g["name"])
+        if champs:
+            journal("i", f"Bobine : fiche « {g['name']} » complétée ({', '.join(champs)})")
         if i % 20 == 19:
             cache.enregistrer()
     cache.enregistrer()
-    donnees["sans_pochette"] = [g for g in liste if g["name"] not in faits]
-    donnees["resume"]["groupes_sans_pochette"] = len(donnees["sans_pochette"])
+    donnees["a_completer"] = [g for g in liste if g["name"] not in faits and g["name"] not in rien]
+    donnees["resume"]["groupes_a_completer"] = len(donnees["a_completer"])
     ecrire_json(FICHIER_PROPOSITIONS, donnees, indent=1)
-    message = f"pochettes ajoutées à {len(faits)} groupes" + (f", introuvables pour {len(sans)}" if sans else "")
+    message = f"fiches complétées : {len(faits)} groupes" + (f", rien à ajouter pour {len(rien)}" if rien else "")
     journal("i", f"Bobine : {message}")
-    return {"message": message, "faits": faits, "sans": sans}
+    return {"message": message, "faits": faits, "rien": rien}
 
 
 def tache_refuser(args: dict) -> dict:
@@ -1623,7 +1703,7 @@ def tache_lire(stash: Connexion) -> dict:
         "ecritures": bool(lire_reglages(stash).get("ecritures")),
         "resume": donnees.get("resume"),
         "incomplets": donnees.get("incomplets") or [],
-        "sans_pochette": len(donnees.get("sans_pochette") or []),
+        "a_completer": len(donnees.get("a_completer") or []),
         "propositions": [p for p in propositions if p["cle"] not in refus and p["cle"] not in faites],
         "refusees": sorted(({"cle": k, **v, "encore_proposee": k in cles} for k, v in refus.items()),
                            key=lambda r: (r.get("studio") or "", r.get("titre") or "")),
@@ -1647,8 +1727,8 @@ def principal(entree: dict) -> dict:
             return {"output": tache_creer(stash, lire_reglages(stash), args)}
         if mode == "creer_lot":
             return {"output": tache_creer_lot(stash, lire_reglages(stash), args)}
-        if mode == "pochettes":
-            return {"output": tache_pochettes(stash, lire_reglages(stash))}
+        if mode in ("fiches", "pochettes"):
+            return {"output": tache_fiches(stash, lire_reglages(stash))}
         if mode == "refuser":
             return {"output": tache_refuser(args)}
         if mode == "ne_plus_refuser":

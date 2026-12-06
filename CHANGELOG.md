@@ -1,5 +1,12 @@
 # Changements
 
+## Plugin Bobine 1.0.0 — 06/12/2026
+- Demande de Julien : quand le film est connu, remplir le réalisateur, l'adresse, le résumé et les tags du groupe (tags tirés de ses scènes).
+- **Fiche du groupe** (choix de Julien : seulement les champs vides) : **réalisateur** et **résumé** de la fiche GEVI du film (vu le 06/12/2026 : « Production Credits » → liens director/N ; paragraphes après « Description source: »), sinon ceux du scraper IAFD ; **adresses** GEVI et IAFD ajoutées à celles du groupe ; **tags** = tous les tags des scènes du groupe, ajoutés aux siens ; **pochettes** avant et arrière (comme en 0.9.0). Rien n'est jamais remplacé.
+- Quand : à la création d'un groupe ; quand Bobine complète un groupe existant (relu juste avant) ; et bouton **« Compléter les fiches des groupes (N) »** (opération `fiches`, l'ancien nom `pochettes` reste accepté) pour tous les groupes de Stash dont la fiche peut gagner quelque chose (pochette, réalisateur, résumé, adresse GEVI, tags de scènes).
+- Les scènes sont lues avec leurs tags ; les groupes avec réalisateur, résumé et tags. Fiche GEVI du film gardée 30 jours (`gevi-details1`).
+- Tests : remplacent ceux de 0.9.0 (5 au total).
+
 ## Plugin Bobine 0.9.0 — 06/12/2026
 - Demande de Julien : récupérer la pochette du film pour un groupe quand le film entier n'est pas dans Stash.
 - À la création d'un groupe (choix de Julien : GEVI, puis IAFD) : image avant = capture du film entier s'il est dans Stash, sinon **pochette avant de la fiche GEVI** (vu le 06/12/2026 : `image='images/Covers/<n>/video<N>.jpg'`), sinon jaquette avant du scraper IAFD de Stash ; image arrière = pochette arrière GEVI (`…<N>b.jpg`), sinon celle d'IAFD. Une pochette GEVI est téléchargée par le plugin (1 par seconde, 8 Mo au plus, seulement une image).

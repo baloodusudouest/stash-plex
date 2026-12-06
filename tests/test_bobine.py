@@ -453,6 +453,11 @@ class FauxStash(bobine.Connexion):
                 g["front_image_path"] = "x?t=3"
             if i.get("back_image"):
                 g["back_image_path"] = "y"
+            for cle in ("director", "synopsis", "urls"):
+                if cle in i:
+                    g[cle] = i[cle]
+            if "tag_ids" in i:
+                g["tags"] = [{"id": x} for x in i["tag_ids"]]
             return {"groupUpdate": {"id": i["id"]}}
         raise AssertionError(texte)
 
@@ -1052,26 +1057,42 @@ PAGE_FILM_POCHETTES = """<title>Film Inventé: Gay Erotic Video Index</title>
 <img src='images/Covers/Icons/3/video700b.jpg' alt class='pictureIcon' image='images/Covers/3/video700b.jpg'subtitle="" />"""
 
 
-def test_pochettes_film():
-    assert bobine.pochettes_film(PAGE_FILM_POCHETTES) == {
-        "avant": "https://gayeroticvideoindex.com/images/Covers/3/video700.jpg",
-        "arriere": "https://gayeroticvideoindex.com/images/Covers/3/video700b.jpg"}
-    assert bobine.pochettes_film("<html>rien</html>") == ""
+PAGE_FILM_DETAILS = PAGE_FILM_POCHETTES + """
+<!-- production credits --><div class="text-yellow-300">Production Credits</div>
+<div class="text-yellow-200 pr-2">Director:</div><div class="flex flex-col"><a href='director/12'>Réal Inventé</a></div>
+</div></div></section>
+<p><span class="text-yellow-100 pr-1">Description source:</span> promotional material</p>
+<div class="text-justify wideCols-1"><p class='mb-2'><span style="">Premier paragraphe &amp; suite.</span>
+<p class='mb-2'>Second paragraphe.</p></div>
+<!-- scenes --><span> Scene 1:</span>"""
 
 
-def test_pochettes_gevi_puis_iafd(isole):
+def test_details_film():
+    d = bobine.details_film(PAGE_FILM_DETAILS)
+    assert d == {"avant": "https://gayeroticvideoindex.com/images/Covers/3/video700.jpg",
+                 "arriere": "https://gayeroticvideoindex.com/images/Covers/3/video700b.jpg",
+                 "realisateurs": ["Réal Inventé"], "resume": "Premier paragraphe & suite.\n\nSecond paragraphe."}
+    assert bobine.details_film("<html>rien</html>") == ""
+
+
+def test_remplir_fiche_gevi_puis_iafd_seulement_les_vides(isole):
     octets = lambda url: (b"AV" if url.endswith("700.jpg") else b"AR", "image/jpeg")
-    lire = lambda url: PAGE_FILM_POCHETTES
-    i = bobine.pochettes("https://gayeroticvideoindex.com/video/700", {"front_image": "data:iafd", "back_image": "data:iafdb"},
-                        bobine.Cache(), lire, octets)
-    assert i == {"front_image": "data:image/jpeg;base64,QVY=", "back_image": "data:image/jpeg;base64,QVI="}
-    # Sans fiche GEVI : les images du scraper IAFD.
-    assert bobine.pochettes(None, {"front_image": "data:iafd"}) == {"front_image": "data:iafd"}
-    # Fiche GEVI sans arrière : l'arrière vient d'IAFD.
-    seul = lambda url: PAGE_FILM_POCHETTES.split("\n")[0] + PAGE_FILM_POCHETTES.split("\n")[1]
-    i = bobine.pochettes("https://gayeroticvideoindex.com/video/701", {"back_image": "data:iafdb"}, bobine.Cache(),
-                        lambda u: seul(u).replace("700", "701"), octets)
-    assert i["back_image"] == "data:iafdb" and i["front_image"].startswith("data:image/jpeg")
+    lire = lambda url: PAGE_FILM_DETAILS
+    iafd = {"front_image": "data:iafd", "back_image": "data:iafdb", "director": "Réal IAFD", "synopsis": "Résumé IAFD",
+            "urls": ["https://www.iafd.com/title.rme/x"]}
+    gevi = "https://gayeroticvideoindex.com/video/700"
+    c = bobine.remplir_fiche({}, gevi, iafd, ["5", "6", "5"], bobine.Cache(), lire, octets)
+    assert c == {"director": "Réal Inventé", "synopsis": "Premier paragraphe & suite.\n\nSecond paragraphe.",
+                 "urls": ["https://www.iafd.com/title.rme/x", gevi], "tag_ids": ["5", "6"],
+                 "front_image": "data:image/jpeg;base64,QVY=", "back_image": "data:image/jpeg;base64,QVI="}
+    # Groupe existant déjà rempli : seuls l'adresse GEVI et le tag manquant s'ajoutent, rien n'est remplacé.
+    actuel = {"director": "À moi", "synopsis": "Mon résumé", "urls": ["https://autre"], "tags": [{"id": "5"}],
+              "front_image_path": "x?t=1", "back_image_path": "y"}
+    c = bobine.remplir_fiche(actuel, gevi, iafd, ["5", "7"], bobine.Cache(), lire, octets)
+    assert c == {"urls": ["https://autre", "https://www.iafd.com/title.rme/x", gevi], "tag_ids": ["5", "7"]}
+    # Sans GEVI : IAFD.
+    c = bobine.remplir_fiche({"front_image_path": "x?default=true"}, None, iafd, [])
+    assert c["director"] == "Réal IAFD" and c["front_image"] == "data:iafd" and c["back_image"] == "data:iafdb"
 
 
 def test_image_externe_refuse_ce_qui_n_est_pas_une_image():
@@ -1092,33 +1113,63 @@ def test_creation_sans_film_entier_prend_la_pochette_gevi(isole, monkeypatch):
     assert c["front_image"].endswith("video700.jpg"[-9:]) and c["back_image"].endswith("ideo700b.jpg"[-9:])
 
 
-def test_groupes_sans_pochette():
-    sc = [groupe_scene(scene(1, "A", urls=["https://gayeroticvideoindex.com/episode/901"]), "50", "Film Inventé", 1)]
-    groupes = [{"id": "50", "name": "Film Inventé", "front_image_path": "http://s/group/50/frontimage?t=1&default=true"},
-               {"id": "51", "name": "Avec", "front_image_path": "http://s/group/51/frontimage?t=1",
-                "urls": ["https://gayeroticvideoindex.com/video/9"]},
-               {"id": "52", "name": "Sans source", "front_image_path": "x?default=true"}]
+def test_groupes_a_completer():
+    s1 = groupe_scene(scene(1, "A", urls=["https://gayeroticvideoindex.com/episode/901"]), "50", "Film Inventé", 1)
+    s1["tags"] = [{"id": "5"}, {"id": "6"}]
+    s2 = groupe_scene(scene(2, "B"), "51", "Complet", 1)
+    s2["tags"] = [{"id": "5"}]
+    complet = {"front_image_path": "x?t=1", "back_image_path": "y", "director": "R", "synopsis": "S",
+               "urls": ["https://gayeroticvideoindex.com/video/9"], "tags": [{"id": "5"}]}
+    groupes = [{"id": "50", "name": "Film Inventé", "front_image_path": "x?default=true", "tags": [{"id": "6"}]},
+               {"id": "51", "name": "Complet", **complet},
+               {"id": "52", "name": "Sans source ni scène", "front_image_path": "x?default=true"}]
     corr = {"1": {"video": "700", "numero": 1}}
-    assert bobine.groupes_sans_pochette(sc, groupes, corr) == [
+    assert bobine.groupes_a_completer([s1, s2], groupes, corr) == [
         {"id": "50", "name": "Film Inventé", "studio": "", "adresse_gevi": "https://gayeroticvideoindex.com/video/700",
-         "adresse_iafd": None}]
+         "adresse_iafd": None, "tags": ["5"]}]
 
 
-def test_tache_pochettes(isole, monkeypatch):
+def test_tache_fiches(isole, monkeypatch):
     stash = preparer(isole, [scene(1, "Voyage Part 1"), scene(2, "Voyage Part 2")], reglages={"ecritures": True})
-    stash.groupes["50"] = {"id": "50", "name": "Film Inventé", "front_image_path": "x?default=true", "back_image_path": None}
-    stash.groupes["51"] = {"id": "51", "name": "Déjà fait", "front_image_path": "x?t=2", "back_image_path": None}
+    stash.groupes["50"] = {"id": "50", "name": "Film Inventé", "front_image_path": "x?default=true",
+                           "back_image_path": None, "director": "", "synopsis": "", "urls": [], "tags": []}
+    stash.groupes["51"] = {"id": "51", "name": "Déjà fait", "front_image_path": "x?t=2", "back_image_path": "y",
+                           "director": "R", "synopsis": "S", "urls": ["https://gayeroticvideoindex.com/video/701"],
+                           "tags": []}
     donnees = bobine.lire_calcul()
-    donnees["sans_pochette"] = [
-        {"id": "50", "name": "Film Inventé", "adresse_gevi": "https://gayeroticvideoindex.com/video/700", "adresse_iafd": None},
-        {"id": "51", "name": "Déjà fait", "adresse_gevi": "https://gayeroticvideoindex.com/video/701", "adresse_iafd": None}]
+    donnees["a_completer"] = [
+        {"id": "50", "name": "Film Inventé", "adresse_gevi": "https://gayeroticvideoindex.com/video/700",
+         "adresse_iafd": None, "tags": ["5"]},
+        {"id": "51", "name": "Déjà fait", "adresse_gevi": "https://gayeroticvideoindex.com/video/701",
+         "adresse_iafd": None, "tags": []}]
     bobine.ecrire_json(bobine.FICHIER_PROPOSITIONS, donnees)
-    monkeypatch.setattr(bobine, "page_gevi", lambda url, *a, **k: PAGE_FILM_POCHETTES)
+    monkeypatch.setattr(bobine, "page_gevi", lambda url, *a, **k: PAGE_FILM_DETAILS)
     monkeypatch.setattr(bobine, "image_externe", lambda url, lire_octets=None: "data:x")
     with pytest.raises(bobine.Refus, match="Autoriser"):
-        bobine.tache_pochettes(stash, {})
-    r = bobine.tache_pochettes(stash, {"ecritures": True})
-    assert r["faits"] == ["Film Inventé"]                          # « Déjà fait » a déjà une pochette : intouché
+        bobine.tache_fiches(stash, {})
+    r = bobine.tache_fiches(stash, {"ecritures": True})
+    assert r["faits"] == ["Film Inventé"] and r["rien"] == ["Déjà fait"]   # rien à ajouter : intouché
     maj = [v["i"] for t, v in stash.ecritures if "groupUpdate" in t]
-    assert maj == [{"id": "50", "front_image": "data:x", "back_image": "data:x"}]
-    assert bobine.tache_lire(stash)["sans_pochette"] == 1
+    assert maj == [{"id": "50", "director": "Réal Inventé", "synopsis": "Premier paragraphe & suite.\n\nSecond paragraphe.",
+                    "urls": ["https://gayeroticvideoindex.com/video/700"], "tag_ids": ["5"],
+                    "front_image": "data:x", "back_image": "data:x"}]
+    assert bobine.tache_lire(stash)["a_completer"] == 0
+    assert bobine.principal({"args": {"mode": "pochettes"}})["error"].startswith("aucune fiche")   # ancien nom
+
+
+def test_completer_un_groupe_remplit_sa_fiche(isole, monkeypatch):
+    sc = [scene(1, "Voyage Part 1"), scene(2, "Voyage Part 2"), scene(3, "Voyage Part 3")]
+    sc[2]["tags"] = [{"id": "8"}]
+    stash = preparer(isole, sc, reglages={"ecritures": True})
+    r = bobine.tache_creer(stash, {"ecritures": True}, {"cle": "1|voyage"})
+    g = stash.groupes[r["groupe_id"]]
+    assert next(v["i"] for t, v in stash.ecritures if "groupCreate" in t)["tag_ids"] == ["8"]
+    g.update({"front_image_path": "x?t=1", "back_image_path": "y", "director": "R", "synopsis": "S", "urls": [],
+              "tags": [{"id": "8"}]})
+    stash.scenes["4"] = scene(4, "Voyage Part 4")
+    stash.scenes["4"]["tags"] = [{"id": "9"}]
+    bobine.tache_calculer(stash, bobine.Cache())
+    p = bobine.tache_lire(stash)["propositions"][0]
+    bobine.tache_creer(stash, {"ecritures": True}, {"cle": p["cle"]})
+    maj = [v["i"] for t, v in stash.ecritures if "groupUpdate" in t]
+    assert maj == [{"id": r["groupe_id"], "tag_ids": ["8", "9"]}]

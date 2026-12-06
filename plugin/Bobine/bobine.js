@@ -1,4 +1,4 @@
-// Bobine 0.9.0 — page « Regroupements » dans Stash (/plugin/bobine).
+// Bobine 1.0.0 — page « Regroupements » dans Stash (/plugin/bobine).
 // Sans JSX ni outil de construction : React de Stash par PluginApi.React.createElement.
 // Toutes les écritures passent par le script Python (runPluginOperation / runPluginTask) et ses garde-fous :
 // réglage « Autoriser les écritures », sauvegarde de la base avant la première écriture, journal des créations.
@@ -573,11 +573,11 @@
       }
     }
 
-    async function ajouterPochettes(n) {
-      if (!window.confirm(`Ajouter une pochette (GEVI, sinon IAFD) aux ${n} groupes qui n'en ont pas ? Aucune pochette existante n'est remplacée.`)) return;
+    async function completerFiches(n) {
+      if (!window.confirm(`Compléter la fiche de ${n} groupes : réalisateur, résumé, adresses, tags des scènes, pochettes (GEVI, sinon IAFD) ? Seuls les champs vides sont remplis, rien n'est remplacé.`)) return;
       try {
-        const id = await tache(null, { mode: "pochettes" }, "Bobine : pochettes manquantes");
-        setTravail({ id, libelle: "Pochettes", progression: 0 });
+        const id = await tache(null, { mode: "fiches" }, "Bobine : fiches des groupes");
+        setTravail({ id, libelle: "Fiches", progression: 0 });
       } catch (e) {
         dire(e.message, "erreur");
       }
@@ -618,12 +618,12 @@
         h("button", { className: "btn btn-secondary btn-sm", disabled: !!travail, onClick: recalculer,
           title: "relit toutes les scènes (aucune écriture dans Stash)" },
           travail && travail.libelle === "Calcul" ? `Calcul… ${Math.round((travail.progression || 0) * 100)} %` : "Recalculer"),
-        donnees && donnees.sans_pochette
+        donnees && donnees.a_completer
           ? h("button", { className: "btn btn-secondary btn-sm", disabled: !!travail || !ecritures,
-              title: ecritures ? "groupes sans image avant : pochette de la fiche GEVI, sinon jaquette IAFD (jamais remplacée)"
+              title: ecritures ? "réalisateur, résumé, adresses, tags des scènes et pochettes (GEVI, sinon IAFD) ; seulement les champs vides"
                 : "« Autoriser les écritures » n'est pas coché",
-              onClick: () => ajouterPochettes(donnees.sans_pochette) },
-              `Ajouter les pochettes manquantes (${donnees.sans_pochette})`)
+              onClick: () => completerFiches(donnees.a_completer) },
+              `Compléter les fiches des groupes (${donnees.a_completer})`)
           : null
       ),
       travail
