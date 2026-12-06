@@ -1,5 +1,9 @@
 """Bobine : propose de ranger en Groupes de Stash les scènes d'un même film.
 
+Version 0.8.1 : une scène manquante d'un groupe (fiche GEVI) est retrouvée dans Stash par son nom (celui de sa page
+GEVI) et sa date ; elle est proposée en « Compléter » ce groupe (indice « GEVI (nom) », jamais sûr). Un groupe
+existant se complète dès une scène.
+
 Version 0.8.0 : groupes incomplets (onglet « Incomplets » de la page) : pour chaque groupe de Stash, les scènes de sa
 fiche GEVI qui n'y sont pas (nom, studio, date, acteurs et photo lus sur la page GEVI de chaque épisode), ou, sans
 fiche GEVI, les trous dans les numéros « Part N ».
@@ -55,7 +59,7 @@ import urllib.parse
 import urllib.request
 from datetime import datetime, timezone
 
-VERSION = "0.8.0"
+VERSION = "0.8.1"
 ID_PLUGIN = "Bobine"
 DOSSIER = os.path.dirname(os.path.abspath(__file__))
 FICHIER_PROPOSITIONS = os.path.join(DOSSIER, "propositions.json")
@@ -429,6 +433,13 @@ def calculer(scenes: list[dict], groupes: list[dict], titres_iafd: dict[str, str
             p["indices"].add("scene")
             continue
         g = (gevi or {}).get(str(s["id"]))
+        if g and g.get("groupe"):
+            # Retrouvée par son nom pour un groupe incomplet : rangée au studio et au nom de ce groupe.
+            gr = g["groupe"]
+            p = paquet({"id": gr.get("studio_id") or "", "name": gr.get("studio") or ""}, gr["name"])
+            p["scenes"][str(s["id"])] = resume_scene(s, g["indice"], g.get("numero"))
+            p["indices"].add(g["indice"])
+            continue
         if g and normaliser(g.get("titre")):
             p = paquet(s["studio"], g["titre"])
             p["scenes"][str(s["id"])] = resume_scene(s, g["indice"], g.get("numero"))
@@ -512,8 +523,16 @@ def calculer(scenes: list[dict], groupes: list[dict], titres_iafd: dict[str, str
             fe["position"], fe["film_entier"] = 0, True
             liste.insert(0, fe)
             p["indices"].add("film_entier")
-        if len([sc for sc in liste if not sc["doublon"]]) < 2:
-            continue                                   # seuil : 2 scènes, ou 1 scène + le film entier
+        # Groupe existant du même studio, ou sans studio (posé à la main) : on le complète.
+        existant = index_groupes.get((studio_id, cle_titre)) or index_groupes.get(("", cle_titre))
+        if not existant:
+            # Groupe du même titre qui contient déjà une de ces scènes, quel que soit son studio (réunion à la main,
+            # groupe posé à la main) : on le complète au lieu d'en créer un second.
+            existant = next((g["group"] for sc in liste for g in par_id.get(sc["id"], {}).get("groups") or []
+                             if g.get("group") and normaliser(g["group"].get("name")) == cle_titre), None)
+        # Seuil : 2 scènes, ou 1 scène + le film entier ; une seule suffit pour compléter un groupe existant.
+        if len([sc for sc in liste if not sc["doublon"]]) < (1 if existant else 2):
+            continue
         # Fiche GEVI du film : celle que citent le plus de scènes (pages d'épisode lues, recherche du film entier,
         # ou adresse « video/N » déjà posée sur une scène).
         videos: dict[str, int] = {}
@@ -522,13 +541,6 @@ def calculer(scenes: list[dict], groupes: list[dict], titres_iafd: dict[str, str
             if v:
                 videos[str(v)] = videos.get(str(v), 0) + 1
         video = max(videos, key=lambda v: (videos[v], v)) if videos else None
-        # Groupe existant du même studio, ou sans studio (posé à la main) : on le complète.
-        existant = index_groupes.get((studio_id, cle_titre)) or index_groupes.get(("", cle_titre))
-        if not existant:
-            # Groupe du même titre qui contient déjà une de ces scènes, quel que soit son studio (réunion à la main,
-            # groupe posé à la main) : on le complète au lieu d'en créer un second.
-            existant = next((g["group"] for sc in liste for g in par_id.get(sc["id"], {}).get("groups") or []
-                             if g.get("group") and normaliser(g["group"].get("name")) == cle_titre), None)
         mode = "nouveau"
         if existant:
             liste = [sc for sc in liste if existant["name"] not in sc["groupes"]]
@@ -538,9 +550,9 @@ def calculer(scenes: list[dict], groupes: list[dict], titres_iafd: dict[str, str
         # « Episode » : sûr quand le film entier du même titre existe (choix du 05/12/2026).
         serie = any(sc["serie"] for sc in liste) and not entier
         # GEVI : sûr seulement avec le film entier ; retrouvé par les acteurs : jamais sûr (choix du 05/12/2026).
-        gevi_seul = (not entier and bool(p["indices"] & {"gevi", "gevi_acteurs"})
+        gevi_seul = (not entier and bool(p["indices"] & {"gevi", "gevi_acteurs", "gevi_nom"})
                      and not p["indices"] & {"part", "scene", "iafd"})
-        douteux = gevi_seul or "gevi_acteurs" in p["indices"]
+        douteux = gevi_seul or bool(p["indices"] & {"gevi_acteurs", "gevi_nom"})
         propositions.append({
             "cle": f"{studio_id}|{cle_titre}",
             "titre": entier.get("title").strip() if entier else p["titre"],
@@ -837,6 +849,11 @@ def groupes_incomplets(scenes: list[dict], groupes: list[dict], correspondances:
     # Scène déjà dans Stash (hors du groupe) qui porte ce numéro de cette fiche GEVI : « Compléter » la rangera.
     dans_stash = {(str(c.get("video")), int(c["numero"])): sid for sid, c in correspondances.items()
                   if c.get("video") and c.get("numero") is not None}
+    # Scènes de Stash par titre (sans les films entiers), pour retrouver une scène manquante par son nom GEVI.
+    par_titre: dict[str, list[dict]] = {}
+    for s in scenes:
+        if not est_film_entier(s) and normaliser(s.get("title")):
+            par_titre.setdefault(normaliser(s.get("title")), []).append(s)
     resultat = []
     for g in groupes:
         gid = str(g["id"])
@@ -870,9 +887,27 @@ def groupes_incomplets(scenes: list[dict], groupes: list[dict], correspondances:
                     presents.add(numero_partie(s.get("title")))
             episodes = {num: ep for ep, num in fiche.get("scenes", {}).items()}
             total = len(nums)
+            ids_groupe = {str(s["id"]) for s, _ in membres.get(gid, [])}
             for n in sorted(nums - presents):
                 ep = episodes.get(n)
                 detail = episode_gevi(cache, ep, etat, lire) if ep else None
+                trouvees = []
+                if dans_stash.get((str(video), n)):
+                    trouvees.append(dans_stash[(str(video), n)])
+                elif detail and detail.get("nom"):
+                    # Même nom que la page GEVI de l'épisode, même date quand les deux en ont une.
+                    for s in par_titre.get(normaliser(detail["nom"]), []):
+                        sid = str(s["id"])
+                        if sid in ids_groupe or sid in correspondances:
+                            continue
+                        if detail.get("date") and s.get("date") and detail["date"] != s["date"]:
+                            continue
+                        trouvees.append(sid)
+                        correspondances[sid] = {"titre": g["name"], "numero": n, "video": str(video),
+                                                "indice": "gevi_nom",
+                                                "groupe": {"id": gid, "name": g["name"],
+                                                           "studio_id": str((g.get("studio") or {}).get("id") or ""),
+                                                           "studio": (g.get("studio") or {}).get("name") or ""}}
                 manquantes.append({
                     "numero": n, "source": "gevi",
                     "nom": (detail or {}).get("nom") or f"Scène {n}",
@@ -883,7 +918,8 @@ def groupes_incomplets(scenes: list[dict], groupes: list[dict], correspondances:
                         for x in (fiche.get("acteurs") or {}).get(str(n)) or []],
                     "image": f"{GEVI}images/Episodes/episode{ep}.jpg" if ep else None,
                     "adresse": f"{GEVI}episode/{ep}" if ep else None,
-                    "scene_stash": dans_stash.get((str(video), n)),
+                    "scene_stash": trouvees[0] if trouvees else None,
+                    "scenes_stash": trouvees,
                 })
         else:
             nums = sorted({n for s, _ in liste for n in [numero_partie(s.get("title"))] if n is not None})
@@ -892,7 +928,8 @@ def groupes_incomplets(scenes: list[dict], groupes: list[dict], correspondances:
             total = nums[-1]
             for n in sorted(set(range(1, nums[-1] + 1)) - set(nums)):
                 manquantes.append({"numero": n, "source": "numeros", "nom": f"{g['name']} Part {n}", "studio": "",
-                                   "date": "", "acteurs": [], "image": None, "adresse": None, "scene_stash": None})
+                                   "date": "", "acteurs": [], "image": None, "adresse": None, "scene_stash": None,
+                                   "scenes_stash": []})
         if manquantes:
             resultat.append({
                 "groupe": {"id": gid, "name": g["name"], "studio": ((g.get("studio") or {}).get("name") or "")},
@@ -935,6 +972,9 @@ def tache_calculer(stash: Connexion, cache: Cache | None = None) -> dict:
     correspondances, gevi = lire_gevi(scenes, cache)
     propositions = calculer(scenes, groupes, titres_iafd, correspondances)
     gevi["recherche"] = chercher_films_entiers(scenes, propositions, correspondances, cache, gevi["etat"])
+    # Groupes incomplets avant le calcul final : les scènes manquantes retrouvées par leur nom deviennent des
+    # propositions « Compléter ».
+    incomplets = groupes_incomplets(scenes, groupes, correspondances, cache, gevi["etat"])
     propositions = calculer(scenes, groupes, titres_iafd, correspondances)
     etat_gevi = gevi.pop("etat")
     gevi.update({"pages_lues": etat_gevi["appels"], "erreurs": etat_gevi["erreurs"],
@@ -945,8 +985,7 @@ def tache_calculer(stash: Connexion, cache: Cache | None = None) -> dict:
                  "recherches_non_json": etat_gevi.get("recherches_autres", 0),
                  "exemple_recherche": etat_gevi.get("exemple_recherche"),
                  "scenes_titre_sans_rapport": sum(1 for p in propositions for sc in p["scenes"]
-                                                  if sc["indice"] in ("gevi", "gevi_acteurs"))})
-    incomplets = groupes_incomplets(scenes, groupes, correspondances, cache, etat_gevi)
+                                                  if sc["indice"] in ("gevi", "gevi_acteurs", "gevi_nom"))})
     gevi["pages_lues"] = etat_gevi["appels"]
     gevi["erreurs"] = etat_gevi["erreurs"]
     if gevi["erreurs"]:
@@ -973,6 +1012,7 @@ def tache_calculer(stash: Connexion, cache: Cache | None = None) -> dict:
             "iafd": sum(1 for p in propositions if "iafd" in p["indices"]),
             "gevi": sum(1 for p in propositions if "gevi" in p["indices"]),
             "gevi_acteurs": sum(1 for p in propositions if "gevi_acteurs" in p["indices"]),
+            "gevi_nom": sum(1 for p in propositions if "gevi_nom" in p["indices"]),
             "film_entier": sum(1 for p in propositions if "film_entier" in p["indices"]),
             "studios_reunis": sum(1 for p in propositions if "studios_reunis" in p["indices"]),
             "meme_reseau": sum(1 for p in propositions if "meme_reseau" in p["indices"]),

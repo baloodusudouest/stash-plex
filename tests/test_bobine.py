@@ -975,3 +975,31 @@ def test_calcul_rend_les_incomplets(isole):
     page = bobine.tache_lire(stash)
     assert page["resume"]["groupes_incomplets"] == 1
     assert page["incomplets"][0]["manquantes"][0]["nom"] == "Voyage Part 2"
+
+
+# --- scène manquante retrouvée par son nom (0.8.1) ----------------------------------------------------------------
+
+def test_scene_manquante_retrouvee_par_son_nom_et_proposee(isole, monkeypatch):
+    membres = [groupe_scene(scene(1, "Premier Morceau", urls=["https://gayeroticvideoindex.com/episode/901"]), "50", "Film Inventé", 1),
+               groupe_scene(scene(2, "Deuxième Morceau", urls=["https://gayeroticvideoindex.com/episode/902"]), "50", "Film Inventé", 2)]
+    isolee = scene(3, "La Rencontre au Port", STUDIO_B)
+    isolee["date"] = "2021-03-04"
+    autre_date = scene(4, "La Rencontre au Port")
+    autre_date["date"] = "2015-01-01"
+    stash = preparer(isole, membres + [isolee, autre_date], reglages={"ecritures": True})
+    stash.groupes["50"] = {"id": "50", "name": "Film Inventé", "urls": ["https://gayeroticvideoindex.com/video/700"],
+                           "studio": {"id": "1", "name": "Studio Alpha"}}
+    monkeypatch.setattr(bobine, "page_gevi",
+                        lambda url, *a, **k: PAGE_FILM_INC if "/video/" in url else
+                        PAGE_EPISODE_INC if "903" in url else
+                        "<a href='/video/700'>x</a>")
+    bobine.tache_calculer(stash, bobine.Cache())
+    page = bobine.tache_lire(stash)
+    m = page["incomplets"][0]["manquantes"]
+    assert [(x["numero"], x["scenes_stash"]) for x in m] == [(3, ["3"])]       # la scène d'une autre date est écartée
+    props = page["propositions"]
+    assert len(props) == 1 and props[0]["mode"] == "completer" and props[0]["groupe_existant"]["id"] == "50"
+    assert [(s["id"], s["position"], s["indice"]) for s in props[0]["scenes"]] == [("3", 3, "gevi_nom")]
+    assert not props[0]["sure"]
+    r = bobine.tache_creer(stash, {"ecritures": True}, {"cle": props[0]["cle"]})
+    assert r["groupe_id"] == "50" and r["scenes_ajoutees"] == ["3"]

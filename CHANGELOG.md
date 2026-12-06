@@ -1,5 +1,13 @@
 # Changements
 
+## Plugin Bobine 0.8.1 — 06/12/2026
+- Vu par Julien : dans « Incomplets », deux scènes manquantes d'un groupe étaient pourtant dans Stash (même nom, même date, sans adresse GEVI) et Bobine ne les trouvait pas.
+- Une scène manquante (fiche GEVI du groupe) est maintenant retrouvée dans Stash par **son nom** (celui de sa page GEVI) **et sa date** (écartée si les deux dates existent et diffèrent) ; pastille « dans Stash ↗ » (une par scène trouvée, ex. deux fichiers du même nom).
+- Chaque scène retrouvée est **proposée en « Compléter » ce groupe** dans Propositions, à la position de son numéro GEVI, rangée au studio et au nom du groupe ; indice « GEVI (nom) », pastille « nom GEVI : à vérifier », **jamais sûre** (hors des lots). Deux fichiers du même numéro : le second est marqué doublon possible.
+- Un groupe existant se complète dès **une** scène (avant : seuil de 2 scènes, une scène seule n'était pas proposée).
+- Le calcul cherche les groupes incomplets avant le calcul final des propositions.
+- Tests : 1 de plus.
+
 ## Plugin Bobine 0.8.0 — 06/12/2026
 - Demande de Julien : un onglet pour voir les groupes incomplets, avec le détail des scènes qui manquent.
 - Page : onglet **Incomplets** — pour chaque groupe de Stash auquel il manque des scènes : lien vers le groupe, « GEVI ↗ », studio, « N scènes sur M » ; pour chaque scène manquante : **photo** (chargée depuis GEVI par le navigateur, sans référent), **nom** (lien vers sa page GEVI), **position** (numéro de scène), **acteurs**, **studio**, date ; pastille « déjà dans Stash ↗ » quand la scène existe dans Stash hors du groupe ; recherche par groupe, scène ou acteur.

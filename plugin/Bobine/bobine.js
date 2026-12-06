@@ -1,4 +1,4 @@
-// Bobine 0.8.0 — page « Regroupements » dans Stash (/plugin/bobine).
+// Bobine 0.8.1 — page « Regroupements » dans Stash (/plugin/bobine).
 // Sans JSX ni outil de construction : React de Stash par PluginApi.React.createElement.
 // Toutes les écritures passent par le script Python (runPluginOperation / runPluginTask) et ses garde-fous :
 // réglage « Autoriser les écritures », sauvegarde de la base avant la première écriture, journal des créations.
@@ -105,6 +105,7 @@
     iafd: "IAFD",
     gevi: "GEVI",
     gevi_acteurs: "GEVI (acteurs)",
+    gevi_nom: "GEVI (nom)",
     film_entier: "film entier",
     studios_reunis: "studios réunis",
     meme_reseau: "même réseau",
@@ -175,6 +176,7 @@
     const raisons = [];
     if (p.scenes.some((sc) => sc.doublon)) raisons.push(pastille("doublon possible", "attention", "même studio, même numéro, durées proches : décochée par défaut"));
     if (p.scenes.some((sc) => sc.serie) && !p.film_entier) raisons.push(pastille("série ?", "attention", "« Episode » sans film entier : peut être une série plutôt qu'un film"));
+    if (p.indices.includes("gevi_nom")) raisons.push(pastille("nom GEVI : à vérifier", "attention", "scène manquante d'un groupe, retrouvée par son nom et sa date sur GEVI"));
     if (p.indices.includes("gevi_acteurs")) raisons.push(pastille("acteurs : à vérifier", "attention", "scènes retrouvées par les noms des acteurs sur GEVI"));
     if (p.indices.includes("gevi") && !p.film_entier) raisons.push(pastille("GEVI sans film entier", "attention"));
 
@@ -367,11 +369,11 @@
                     [m.studio, m.date, m.acteurs && m.acteurs.length ? m.acteurs.join(", ") : null].filter(Boolean).join(" · ")),
                   h("div", { className: "bobine-pastilles" },
                     m.source === "numeros" ? pastille("nom supposé", "neutre", "trou dans les numéros Part N du groupe") : pastille("GEVI"),
-                    m.scene_stash
-                      ? h("a", { className: "bobine-pastille bobine-ok", href: adresse(`/scenes/${m.scene_stash}`),
-                          target: "_blank", rel: "noopener", title: "cette scène est dans Stash mais pas dans le groupe" },
-                          "déjà dans Stash ↗")
-                      : null)),
+                    (m.scenes_stash || (m.scene_stash ? [m.scene_stash] : [])).map((id, i, tout) =>
+                      h("a", { key: id, className: "bobine-pastille bobine-ok", href: adresse(`/scenes/${id}`),
+                        target: "_blank", rel: "noopener",
+                        title: "cette scène est dans Stash mais pas dans le groupe : proposée en « Compléter » dans Propositions" },
+                        tout.length > 1 ? `dans Stash (${i + 1}) ↗` : "dans Stash ↗")))),
                 h("td", { className: "bobine-position" },
                   h("label", null, "position", h("span", { className: "bobine-numero" }, m.numero))))))))));
   }
