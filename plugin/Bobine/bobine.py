@@ -77,7 +77,7 @@ import urllib.parse
 import urllib.request
 from datetime import datetime, timezone
 
-VERSION = "1.2.1"
+VERSION = "1.2.2"
 ID_PLUGIN = "Bobine"
 DOSSIER = os.path.dirname(os.path.abspath(__file__))
 FICHIER_PROPOSITIONS = os.path.join(DOSSIER, "propositions.json")
@@ -1034,7 +1034,17 @@ def groupes_incomplets(scenes: list[dict], groupes: list[dict], correspondances:
                     "scenes_stash": trouvees,
                 })
         else:
-            nums = sorted({n for s, _ in liste for n in [numero_partie(s.get("title"))] if n is not None})
+            # Numéro d'une scène du groupe : sa position dans le groupe, sinon « Part N », sinon « Scene N » (vu le
+            # 06/12/2026 : « Titre Scene 1 » + « Titre Part 2 » donnait la scène 1 manquante).
+            def numero_de(s, i):
+                if i:
+                    return int(i)
+                n = numero_partie(s.get("title"))
+                if n is None:
+                    b = base_scene(s.get("title"))
+                    n = b[1] if b else None
+                return n
+            nums = sorted({n for s, i in liste for n in [numero_de(s, i)] if n is not None})
             if not nums or nums[-1] > 60:
                 continue
             total = nums[-1]

@@ -15,6 +15,7 @@
 - Bobine 1.0.0 : fiche des groupes (réalisateur, résumé GEVI sinon IAFD, adresses, tags des scènes, pochettes ; champs vides seulement) à la création, en complétant, et par le bouton « Compléter les fiches des groupes ». Jamais lancée en vrai.
 - Bobine 0.9.0 : pochettes GEVI puis IAFD à la création ; bouton « Ajouter les pochettes manquantes » (groupes existants, jamais remplacées). Jamais lancée en vrai (téléchargement des images GEVI non vérifié).
 - Bobine 0.8.2 : film entier GEVI, scène confirmée par son nom (page d'épisode) avant le rapprochement par acteurs. Jamais lancée en vrai.
+- Bobine 1.2.2 : trous de numéros d'un groupe sans GEVI lus par position, Part N ou Scene N. Jamais lancée en vrai.
 - Bobine 1.2.1 : acteurs dans les résultats de « Lier… » (communs avec GEVI en vert). Jamais lancée en vrai.
 - Bobine 1.2.0 : « Lier… » avec filtre studio (sites compris) et recherche dans le nom ou la description. Jamais lancée en vrai.
 - Bobine 1.1.1 : recherche « Lier… » sans Part / Scene / Episode N. Jamais lancée en vrai.

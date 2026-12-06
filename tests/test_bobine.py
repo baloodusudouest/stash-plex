@@ -1226,3 +1226,17 @@ def test_lier_refuse(isole):
     with pytest.raises(bobine.Refus, match="n'existe pas"):
         bobine.tache_lier(stash, {"ecritures": True}, {"groupe_id": "50", "numero": 3, "scene_id": "99"})
     assert not [t for t, _ in stash.ecritures if "sceneUpdate" in t]
+
+
+
+def test_trous_de_numeros_lit_scene_n_et_la_position():
+    """Vu le 06/12/2026 : « Titre Scene 1 » + « Titre Part 2 » dans le groupe, la scène 1 était dite manquante."""
+    sc = [groupe_scene(scene(1, "Cadeau Scene 1"), "60", "Cadeau", 1),
+          groupe_scene(scene(2, "Cadeau Part 2"), "60", "Cadeau", 2)]
+    assert bobine.groupes_incomplets(sc, [{"id": "60", "name": "Cadeau"}], {}, bobine.Cache(),
+                                     {"appels": 0, "erreurs": 0}) == []
+    sans_position = [groupe_scene(scene(1, "Cadeau Scene 1"), "60", "Cadeau", None),
+                     groupe_scene(scene(3, "Cadeau Part 3"), "60", "Cadeau", None)]
+    r = bobine.groupes_incomplets(sans_position, [{"id": "60", "name": "Cadeau"}], {}, bobine.Cache(),
+                                  {"appels": 0, "erreurs": 0})
+    assert [m["numero"] for m in r[0]["manquantes"]] == [2]

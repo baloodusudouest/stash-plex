@@ -1,5 +1,10 @@
 # Changements
 
+## Plugin Bobine 1.2.2 — 06/12/2026
+- Vu par Julien : un groupe « Titre Scene 1 » + « Titre Part 2 » (sans fiche GEVI) montrait la scène 1 comme manquante (« 2 scènes sur 2, 1 manquante »).
+- Groupe sans fiche GEVI : le numéro d'une scène est sa **position dans le groupe**, sinon « Part N », sinon « Scene N » (avant : seulement « Part N »).
+- Tests : 1 de plus.
+
 ## Plugin Bobine 1.2.1 — 06/12/2026
 - Demande de Julien : les noms des acteurs dans les résultats de « Lier… ».
 - Chaque scène proposée affiche ses performers (Stash) ; ceux qui sont aussi crédités sur la page GEVI de la scène manquante sont mis en avant (vert, gras).
