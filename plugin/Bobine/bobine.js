@@ -1,4 +1,4 @@
-// Bobine 0.6.0 — page « Regroupements » dans Stash (/plugin/bobine).
+// Bobine 0.7.0 — page « Regroupements » dans Stash (/plugin/bobine).
 // Sans JSX ni outil de construction : React de Stash par PluginApi.React.createElement.
 // Toutes les écritures passent par le script Python (runPluginOperation / runPluginTask) et ses garde-fous :
 // réglage « Autoriser les écritures », sauvegarde de la base avant la première écriture, journal des créations.
@@ -200,6 +200,10 @@
         "div",
         { className: "bobine-carte-tete" },
         h("div", { className: "bobine-titre" }, p.titre),
+        p.adresse_gevi
+          ? h("a", { className: "bobine-lien-gevi", href: p.adresse_gevi, target: "_blank", rel: "noopener noreferrer",
+              title: "fiche GEVI du film (nouvel onglet)" }, "GEVI ↗")
+          : null,
         h(
           "div",
           { className: "bobine-pastilles" },
@@ -238,6 +242,10 @@
                     .filter(Boolean).join(" · ")),
                 h("div", { className: "bobine-pastilles" },
                   sc.film_entier ? null : pastille(LIBELLES_INDICE[sc.indice] || sc.indice),
+                  sc.gevi
+                    ? h("a", { className: "bobine-pastille bobine-info", href: sc.gevi, target: "_blank",
+                        rel: "noopener noreferrer", title: "page GEVI de cette scène (nouvel onglet)" }, "GEVI ↗")
+                    : null,
                   sc.doublon ? pastille("doublon ?", "attention") : null,
                   sc.serie && !p.film_entier ? pastille("série ?", "attention") : null)),
               h("td", { className: "bobine-position" },
@@ -394,7 +402,8 @@
       }));
       scenes.sort((a, b) => a.position - b.position || Number(a.id) - Number(b.id));
       return Object.assign({}, p, {
-        scenes, sure: false, reunis: autres, cles_reunies: autres.map((x) => x.cle),
+        scenes, sure: false, reunis: autres,
+        adresse_gevi: toutes.map((x) => x.adresse_gevi).find(Boolean) || null, cles_reunies: autres.map((x) => x.cle),
         studio_groupe: garde.studio.name || "(sans studio)",
         indices: Array.from(new Set([].concat(...toutes.map((x) => x.indices), ["studios_reunis"]))),
       });

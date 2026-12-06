@@ -1,5 +1,12 @@
 # Changements
 
+## Plugin Bobine 0.7.0 — 06/12/2026
+- Demande de Julien : un raccourci vers la fiche GEVI du film.
+- Page : bouton **GEVI ↗** à côté du titre de chaque proposition (fiche du film, nouvel onglet) et pastille **GEVI ↗** sur chaque scène qui a une adresse GEVI (sa page d'épisode).
+- Calcul : `adresse_gevi` = la fiche du film citée par le plus de scènes (pages d'épisode lues, recherche du film entier, ou adresse « video/N » déjà posée sur une scène) ; chaque scène garde son adresse GEVI (`gevi`). Un recalcul est nécessaire pour voir les liens.
+- Création : l'adresse GEVI du film est ajoutée aux adresses (URLs) du groupe créé.
+- Tests : 3 de plus.
+
 ## Plugin Bobine 0.6.0 — 06/12/2026
 - Page 0.5.0 essayée en vrai le 06/12 (création, annulation, refus, lot, sans écritures : OK). Vu par Julien : un même film coupé entre deux sites d'un même réseau (parties 1, 2, 3, 5, 6, 7 chez l'un, 4 et 8 chez l'autre) donnait deux propositions.
 - **Réunion automatique** (choix de Julien) : même titre chez des studios qui ont le **même studio parent** dans Stash, et **aucun numéro de partie en double** → une seule proposition, au studio qui a le plus de scènes ; elle reste sûre ; pastilles « studios réunis » et « même réseau ». Les scènes sont lues avec le studio parent de leur studio.

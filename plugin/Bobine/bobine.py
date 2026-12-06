@@ -1,5 +1,8 @@
 """Bobine : propose de ranger en Groupes de Stash les scènes d'un même film.
 
+Version 0.7.0 : lien de la fiche GEVI du film sur la proposition (`adresse_gevi`) et de la page GEVI de chaque scène
+(`gevi`) ; l'adresse GEVI du film est ajoutée aux adresses d'un groupe créé.
+
 Version 0.6.0 : même titre chez deux studios du même réseau (même studio parent), numéros de partie sans
 chevauchement → un seul film, au studio qui a le plus de scènes, toujours sûr ; réunion à la main sur la page
 (« Réunir avec… », argument `avec` de l'opération creer) pour les autres cas.
@@ -44,7 +47,7 @@ import urllib.parse
 import urllib.request
 from datetime import datetime, timezone
 
-VERSION = "0.6.0"
+VERSION = "0.7.0"
 ID_PLUGIN = "Bobine"
 DOSSIER = os.path.dirname(os.path.abspath(__file__))
 FICHIER_PROPOSITIONS = os.path.join(DOSSIER, "propositions.json")
@@ -353,7 +356,14 @@ def resume_scene(s: dict, indice: str, numero: int | None = None) -> dict:
         "serie": est_serie(s.get("title")), "doublon": False,
         "groupes": [g["group"]["name"] for g in s.get("groups") or [] if g.get("group")],
         "studio": (s.get("studio") or {}).get("name") or "",
+        "gevi": adresse(s, MOTIF_GEVI),
     }
+
+
+def video_gevi(scene: dict) -> str | None:
+    """Numéro du film GEVI quand l'adresse de la scène est déjà une fiche de film (« …/video/N »)."""
+    m = re.search(r"/video/(\d+)", adresse(scene, MOTIF_GEVI) or "")
+    return m.group(1) if m else None
 
 
 def marquer_doublons(liste: list[dict]) -> None:
@@ -381,6 +391,7 @@ def calculer(scenes: list[dict], groupes: list[dict], titres_iafd: dict[str, str
              gevi: dict[str, dict] | None = None) -> list[dict]:
     """Propositions à partir des scènes, des groupes existants, des titres IAFD déjà lus (id de scène → titre) et des
     films GEVI (id de scène → {titre, numero, indice « gevi » ou « gevi_acteurs »})."""
+    par_id = {str(s["id"]): s for s in scenes}
     films_entiers: dict[str, dict] = {}
     for s in scenes:
         if est_film_entier(s) and normaliser(s.get("title")):
@@ -495,6 +506,14 @@ def calculer(scenes: list[dict], groupes: list[dict], titres_iafd: dict[str, str
             p["indices"].add("film_entier")
         if len([sc for sc in liste if not sc["doublon"]]) < 2:
             continue                                   # seuil : 2 scènes, ou 1 scène + le film entier
+        # Fiche GEVI du film : celle que citent le plus de scènes (pages d'épisode lues, recherche du film entier,
+        # ou adresse « video/N » déjà posée sur une scène).
+        videos: dict[str, int] = {}
+        for sc in liste:
+            v = ((gevi or {}).get(sc["id"]) or {}).get("video") or video_gevi(par_id.get(sc["id"], {}))
+            if v:
+                videos[str(v)] = videos.get(str(v), 0) + 1
+        video = max(videos, key=lambda v: (videos[v], v)) if videos else None
         # Groupe existant du même studio, ou sans studio (posé à la main) : on le complète.
         existant = index_groupes.get((studio_id, cle_titre)) or index_groupes.get(("", cle_titre))
         mode = "nouveau"
@@ -521,6 +540,7 @@ def calculer(scenes: list[dict], groupes: list[dict], titres_iafd: dict[str, str
             "adresse_iafd": next((adresse(s, MOTIF_IAFD) for s in scenes if str(s["id"]) in p["scenes"]
                                   and p["scenes"][str(s["id"])]["indice"] == "iafd" and adresse(s, MOTIF_IAFD)),
                                  None),
+            "adresse_gevi": f"{GEVI}video/{video}" if video else None,
             "scenes": liste,
         })
     return propositions
@@ -712,6 +732,10 @@ def chercher_films_entiers(scenes: list[dict], propositions: list[dict], corresp
         if not fiche:
             continue
         res["trouves_sur_gevi"] += 1
+        # Le film entier garde le numéro de sa fiche (lien GEVI de la proposition) ; calculer() ne le range pas
+        # par GEVI (les films entiers sont mis à part), cette entrée ne sert qu'au lien.
+        correspondances[str(entier["id"])] = {"titre": fiche["titre"], "numero": None, "video": video,
+                                              "indice": "gevi"}
         studio = str((entier.get("studio") or {}).get("id") or "")
         trouvees = []
         numeros_vus = set()
@@ -975,7 +999,8 @@ def reunir(propositions: list[dict], p: dict, avec) -> dict:
     return {**garde, "scenes": scenes, "cles_reunies": [x["cle"] for x in toutes if x is not garde],
             "indices": sorted(set().union(*[set(x["indices"]) for x in toutes]) | {"studios_reunis"}),
             "film_entier": next((x["film_entier"] for x in toutes if x.get("film_entier")), None),
-            "adresse_iafd": next((x["adresse_iafd"] for x in toutes if x.get("adresse_iafd")), None)}
+            "adresse_iafd": next((x["adresse_iafd"] for x in toutes if x.get("adresse_iafd")), None),
+            "adresse_gevi": next((x.get("adresse_gevi") for x in toutes if x.get("adresse_gevi")), None)}
 
 
 def choisir_scenes(p: dict, choix=None) -> list[dict]:
@@ -1078,6 +1103,8 @@ def creer_proposition(stash: Connexion, p: dict, scenes: list[dict], origine: st
                 entree_groupe["duration"] = duree_en_secondes(f.get("duration"))
             if f.get("date") and not entree_groupe.get("date"):
                 entree_groupe["date"] = f["date"]
+        if p.get("adresse_gevi") and p["adresse_gevi"] not in entree_groupe.get("urls", []):
+            entree_groupe["urls"] = list(entree_groupe.get("urls") or []) + [p["adresse_gevi"]]
         groupe = stash.ecrire(MUT_GROUPE, {"i": entree_groupe}).get("groupCreate") or {}
         if not groupe.get("id"):
             raise Injoignable("Stash n'a pas rendu le groupe créé")

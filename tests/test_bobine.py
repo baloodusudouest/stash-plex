@@ -366,9 +366,11 @@ def test_chercher_films_entiers(tmp_path, monkeypatch):
                                       {"appels": 0, "erreurs": 0}, lire)
     assert (r["films_entiers_seuls"], r["trouves_sur_gevi"], r["par_adresse"], r["par_acteurs"]) == (1, 1, 1, 1)
     assert corr == {"1": {"titre": "Démolis-moi!", "numero": 1, "video": "501", "indice": "gevi"},
-                    "2": {"titre": "Démolis-moi!", "numero": 2, "video": "501", "indice": "gevi_acteurs"}}
+                    "2": {"titre": "Démolis-moi!", "numero": 2, "video": "501", "indice": "gevi_acteurs"},
+                    "9": {"titre": "Démolis-moi!", "numero": None, "video": "501", "indice": "gevi"}}
     p = bobine.calculer(sc, [], {}, corr)
     assert len(p) == 1 and [s["id"] for s in p[0]["scenes"]] == ["9", "1", "2"] and not p[0]["sure"]
+    assert p[0]["adresse_gevi"] == "https://gayeroticvideoindex.com/video/501"
 
 
 # --- faux Stash ---------------------------------------------------------------------------------------------
@@ -836,3 +838,32 @@ def test_lot_sauf_les_reunions_de_la_page(isole):
     stash = deux_films(isole)
     with pytest.raises(bobine.Refus, match="aucune proposition sûre"):
         bobine.tache_creer_lot(stash, {"ecritures": True}, {"studio": "1", "sauf": '["1|voyage", "1|autre"]'})
+
+
+# --- liens GEVI (0.7.0) -------------------------------------------------------------------------------------------
+
+def test_lien_gevi_par_les_episodes_et_ajoute_au_groupe(isole):
+    sc = [scene(1, "Voyage Part 1", urls=["https://gayeroticvideoindex.com/episode/11"]),
+          scene(2, "Voyage Part 2", urls=["https://gayeroticvideoindex.com/episode/12"])]
+    corr = {"1": {"titre": "Voyage", "numero": 1, "video": "77", "indice": "gevi"},
+            "2": {"titre": "Voyage", "numero": 2, "video": "77", "indice": "gevi"}}
+    p = bobine.calculer(sc, [], {}, corr)[0]
+    assert p["adresse_gevi"] == "https://gayeroticvideoindex.com/video/77"
+    assert p["scenes"][0]["gevi"] == "https://gayeroticvideoindex.com/episode/11"
+    # Création : l'adresse GEVI du film est ajoutée aux adresses du groupe.
+    stash = preparer(isole, sc, reglages={"ecritures": True})
+    donnees = bobine.lire_calcul()
+    donnees["propositions"][0]["adresse_gevi"] = p["adresse_gevi"]
+    bobine.ecrire_json(bobine.FICHIER_PROPOSITIONS, donnees)
+    bobine.tache_creer(stash, {"ecritures": True}, {"cle": "1|voyage"})
+    c = next(v["i"] for t, v in stash.ecritures if "groupCreate" in t)
+    assert c["urls"] == ["https://gayeroticvideoindex.com/video/77"]
+
+
+def test_lien_gevi_par_adresse_video_de_la_scene():
+    sc = [scene(1, "Voyage Part 1", urls=["https://www.gayeroticvideoindex.com/video/88"]), scene(2, "Voyage Part 2")]
+    assert bobine.calculer(sc, [], {})[0]["adresse_gevi"] == "https://gayeroticvideoindex.com/video/88"
+
+
+def test_sans_gevi_pas_de_lien():
+    assert bobine.calculer([scene(1, "Voyage Part 1"), scene(2, "Voyage Part 2")], [], {})[0]["adresse_gevi"] is None
