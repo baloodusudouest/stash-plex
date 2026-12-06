@@ -1,4 +1,4 @@
-// Bobine 1.0.0 — page « Regroupements » dans Stash (/plugin/bobine).
+// Bobine 1.1.0 — page « Regroupements » dans Stash (/plugin/bobine).
 // Sans JSX ni outil de construction : React de Stash par PluginApi.React.createElement.
 // Toutes les écritures passent par le script Python (runPluginOperation / runPluginTask) et ses garde-fous :
 // réglage « Autoriser les écritures », sauvegarde de la base avant la première écriture, journal des créations.
@@ -320,9 +320,72 @@
   // ---------------------------------------------------------------------------------------------------------
   // Onglet « Incomplets » : groupes de Stash auxquels il manque des scènes (fiche GEVI, ou trous dans les Part N).
 
+  // Recherche d'une scène de Stash pour la lier à une scène manquante (lecture seule : findScenes).
+  const REQ_RECHERCHE = "query R($q: String) { findScenes(filter: {q: $q, per_page: 24, sort: \"title\", direction: ASC})"
+    + " { scenes { id title date studio { name } files { duration } groups { group { id name } } } } }";
+
+  function Lier(props) {
+    const { groupe, manquante, ecritures, onLier, onFermer } = props;
+    const [texte, setTexte] = useState(manquante.nom || "");
+    const [resultats, setResultats] = useState(null);
+    const [erreur, setErreur] = useState("");
+    const [envoi, setEnvoi] = useState(false);
+
+    useEffect(() => {
+      let fini = false;
+      const q = texte.trim();
+      if (q.length < 2) { setResultats([]); return undefined; }
+      const minuterie = setTimeout(async () => {
+        try {
+          const d = await graphql(REQ_RECHERCHE, { q });
+          if (!fini) { setResultats((d.findScenes && d.findScenes.scenes) || []); setErreur(""); }
+        } catch (e) {
+          if (!fini) setErreur(e.message);
+        }
+      }, 400);
+      return () => { fini = true; clearTimeout(minuterie); };
+    }, [texte]);
+
+    async function choisir(s) {
+      if (!window.confirm(`Lier « ${s.title || "scène " + s.id} » à la scène ${manquante.numero} de « ${groupe.name} » ?\n`
+        + "Elle entre dans le groupe à cette position ; l'adresse GEVI de l'épisode s'ajoute à ses adresses ; sa date est remplie si elle est vide.")) return;
+      setEnvoi(true);
+      const ok = await onLier(groupe, manquante, s);
+      if (!ok) setEnvoi(false);
+    }
+
+    return h("div", { className: "bobine-lier" },
+      h("div", { className: "bobine-filtres" },
+        h("input", { type: "search", className: "form-control text-input", autoFocus: true, value: texte,
+          placeholder: "Titre de la scène dans Stash…", onChange: (e) => setTexte(e.target.value) }),
+        h("button", { className: "btn btn-link btn-sm", onClick: onFermer }, "Fermer")),
+      erreur ? h("div", { className: "bobine-message bobine-erreur" }, erreur) : null,
+      resultats === null ? h("div", { className: "bobine-details" }, "Recherche…")
+        : !resultats.length ? h("div", { className: "bobine-details" }, "Aucune scène trouvée : raccourcir ou changer le texte.")
+        : h("table", { className: "bobine-scenes" }, h("tbody", null, resultats.map((s) => {
+            const dejaDedans = (s.groups || []).some((g) => g.group && String(g.group.id) === String(groupe.id));
+            const duree_ = s.files && s.files[0] ? duree(s.files[0].duration) : "";
+            return h("tr", { key: s.id, className: dejaDedans ? "bobine-ecartee" : "" },
+              h("td", { className: "bobine-vignette" },
+                h("a", { href: adresse(`/scenes/${s.id}`), target: "_blank", rel: "noopener" },
+                  h("img", { src: adresse(`/scene/${s.id}/screenshot`), loading: "lazy", alt: "" }))),
+              h("td", { className: "bobine-scene" },
+                h("a", { href: adresse(`/scenes/${s.id}`), target: "_blank", rel: "noopener" }, s.title || `scène ${s.id}`),
+                h("div", { className: "bobine-details" },
+                  [duree_, s.date, s.studio && s.studio.name,
+                   s.groups && s.groups.length ? "groupes : " + s.groups.map((g) => g.group && g.group.name).filter(Boolean).join(", ") : null]
+                    .filter(Boolean).join(" · "))),
+              h("td", { className: "bobine-position" },
+                h("button", { className: "btn btn-primary btn-sm", disabled: !ecritures || envoi || dejaDedans,
+                  title: dejaDedans ? "déjà dans ce groupe" : ecritures ? "lier cette scène" : "« Autoriser les écritures » n'est pas coché",
+                  onClick: () => choisir(s) }, envoi ? "…" : "Lier")));
+          }))));
+  }
+
   function Incomplets(props) {
-    const { incomplets, calcule } = props;
+    const { incomplets, calcule, ecritures, onLier } = props;
     const [recherche, setRecherche] = useState("");
+    const [ouvert, setOuvert] = useState(null);           // « groupe|numéro » de la scène en cours de liaison
     const q = normaliser(recherche.trim());
     const liste = q
       ? incomplets.filter((g) => normaliser([g.groupe.name, g.groupe.studio].concat(
@@ -354,8 +417,8 @@
               pastille(g.total ? `${g.presentes} scène${g.presentes > 1 ? "s" : ""} sur ${g.total}` : `${g.presentes} scènes`, "info"),
               pastille(`${g.manquantes.length} manquante${g.manquantes.length > 1 ? "s" : ""}`, "attention"))),
           h("table", { className: "bobine-scenes" },
-            h("tbody", null, g.manquantes.map((m) =>
-              h("tr", { key: m.numero },
+            h("tbody", null, g.manquantes.map((m) => h(React.Fragment, { key: m.numero },
+              h("tr", null,
                 h("td", { className: "bobine-vignette" },
                   m.image
                     ? h("a", { href: m.adresse || m.image, target: "_blank", rel: "noopener noreferrer" },
@@ -375,7 +438,17 @@
                         title: "cette scène est dans Stash mais pas dans le groupe : proposée en « Compléter » dans Propositions" },
                         tout.length > 1 ? `dans Stash (${i + 1}) ↗` : "dans Stash ↗")))),
                 h("td", { className: "bobine-position" },
-                  h("label", null, "position", h("span", { className: "bobine-numero" }, m.numero))))))))));
+                  h("label", null, "position", h("span", { className: "bobine-numero" }, m.numero)),
+                  h("button", { className: "btn btn-secondary btn-sm bobine-bouton-lier",
+                    title: "lier cette scène à une scène de Stash non reconnue",
+                    onClick: () => setOuvert(ouvert === `${g.groupe.id}|${m.numero}` ? null : `${g.groupe.id}|${m.numero}`) },
+                    "Lier…"))),
+              ouvert === `${g.groupe.id}|${m.numero}`
+                ? h("tr", null, h("td", { colSpan: 3 },
+                    h(Lier, { groupe: g.groupe, manquante: m, ecritures,
+                      onFermer: () => setOuvert(null),
+                      onLier: async (gr, mq, s) => { const ok = await onLier(gr, mq, s); if (ok) setOuvert(null); return ok; } })))
+                : null)))))));
   }
 
   // ---------------------------------------------------------------------------------------------------------
@@ -537,6 +610,18 @@
       }
     }
 
+    async function lier(groupe, manquante, s) {
+      try {
+        const r = await operation({ mode: "lier", groupe_id: groupe.id, numero: manquante.numero, scene_id: s.id });
+        dire(r.message);
+        await charger();
+        return true;
+      } catch (e) {
+        dire(e.message, "erreur");
+        return false;
+      }
+    }
+
     async function nePlusRefuser(r) {
       try {
         const s = await operation({ mode: "ne_plus_refuser", cle: r.cle });
@@ -691,7 +776,7 @@
           : h("div", { className: "bobine-vide" }, resume ? "Rien à proposer." : "Lancer « Recalculer » pour chercher les films.")
       );
     } else if (onglet === "incomplets") {
-      corps = h(Incomplets, { incomplets, calcule: !!resume });
+      corps = h(Incomplets, { incomplets, calcule: !!resume, ecritures, onLier: lier });
     } else if (onglet === "refusees") {
       corps = refusees.length
         ? h("table", { className: "table table-sm bobine-liste" },

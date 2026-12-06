@@ -402,9 +402,12 @@ class FauxStash(bobine.Connexion):
             debut = (v["p"] - 1) * v["n"]
             return {"findScenes": {"count": len(tout), "scenes": tout[debut:debut + v["n"]]}}
         if "findScene(" in texte:
-            s = self.scenes[v["id"]]
-            return {"findScene": {"id": s["id"], "groups": [
-                {"group": {"id": g["group"]["id"]}, "scene_index": g.get("scene_index")} for g in s["groups"]]}}
+            s = self.scenes.get(v["id"])
+            if s is None:
+                return {"findScene": None}
+            return {"findScene": {"id": s["id"], "title": s.get("title"), "date": s.get("date"), "urls": s.get("urls") or [],
+                                  "groups": [{"group": {"id": g["group"]["id"]}, "scene_index": g.get("scene_index")}
+                                             for g in s["groups"]]}}
         if "findGroups" in texte and "group_filter" in texte:
             return {"findGroups": {"groups": [g for g in self.groupes.values()
                                               if g["name"].lower() == v["n"].lower()]}}
@@ -441,6 +444,9 @@ class FauxStash(bobine.Connexion):
         if "sceneUpdate" in texte:
             self.scenes[i["id"]]["groups"] = [{"group": {"id": g["group_id"], "name": self.groupes[g["group_id"]]["name"]},
                                                "scene_index": g["scene_index"]} for g in i["groups"]]
+            for cle in ("urls", "date"):
+                if cle in i:
+                    self.scenes[i["id"]][cle] = i[cle]
             return {"sceneUpdate": {"id": i["id"]}}
         if "groupDestroy" in texte:
             del self.groupes[i["id"]]
@@ -1173,3 +1179,50 @@ def test_completer_un_groupe_remplit_sa_fiche(isole, monkeypatch):
     bobine.tache_creer(stash, {"ecritures": True}, {"cle": p["cle"]})
     maj = [v["i"] for t, v in stash.ecritures if "groupUpdate" in t]
     assert maj == [{"id": r["groupe_id"], "tag_ids": ["8", "9"]}]
+
+
+
+# --- lier une scène manquante (1.1.0) -----------------------------------------------------------------------------
+
+def preparer_lien(isole):
+    membres = [groupe_scene(scene(i, f"Morceau {i}"), "50", "Film Inventé", i) for i in (1, 2)]
+    isolee = scene(3, "Titre sans rapport")
+    isolee["date"] = ""
+    stash = preparer(isole, membres + [isolee], reglages={"ecritures": True})
+    stash.groupes["50"] = {"id": "50", "name": "Film Inventé", "studio": {"id": "1", "name": "Studio Alpha"}}
+    donnees = bobine.lire_calcul()
+    donnees["incomplets"] = [{"groupe": {"id": "50", "name": "Film Inventé", "studio": "Studio Alpha"},
+                              "adresse_gevi": "https://gayeroticvideoindex.com/video/700", "presentes": 2, "total": 3,
+                              "manquantes": [{"numero": 3, "source": "gevi", "nom": "La Rencontre au Port",
+                                              "date": "2021-03-04", "adresse": "https://gayeroticvideoindex.com/episode/903",
+                                              "acteurs": [], "studio": "", "image": None}]}]
+    bobine.ecrire_json(bobine.FICHIER_PROPOSITIONS, donnees)
+    return stash
+
+
+def test_lier_une_scene_manquante(isole):
+    stash = preparer_lien(isole)
+    r = bobine.tache_lier(stash, {"ecritures": True}, {"groupe_id": "50", "numero": "3", "scene_id": "3"})
+    assert "adresse GEVI" in r["message"] and "date" in r["message"]
+    s = stash.scenes["3"]
+    assert [(g["group"]["id"], g["scene_index"]) for g in s["groups"]] == [("50", 3)]
+    assert s["urls"] == ["https://gayeroticvideoindex.com/episode/903"] and s["date"] == "2021-03-04"
+    page = bobine.tache_lire(stash)
+    assert page["incomplets"] == [] and page["creations"][0]["origine"] == "lien"
+    assert sum("backupDatabase" in t for t, _ in stash.ecritures) == 1
+    # Annulable : la scène sort du groupe (l'adresse et la date restent).
+    bobine.tache_annuler(stash, {"ecritures": True}, {"numero": page["creations"][0]["numero"]})
+    assert stash.scenes["3"]["groups"] == []
+
+
+def test_lier_refuse(isole):
+    stash = preparer_lien(isole)
+    with pytest.raises(bobine.Refus, match="Autoriser"):
+        bobine.tache_lier(stash, {}, {"groupe_id": "50", "numero": 3, "scene_id": "3"})
+    with pytest.raises(bobine.Refus, match="plus dans le dernier calcul"):
+        bobine.tache_lier(stash, {"ecritures": True}, {"groupe_id": "50", "numero": 4, "scene_id": "3"})
+    with pytest.raises(bobine.Refus, match="déjà dans ce groupe"):
+        bobine.tache_lier(stash, {"ecritures": True}, {"groupe_id": "50", "numero": 3, "scene_id": "1"})
+    with pytest.raises(bobine.Refus, match="n'existe pas"):
+        bobine.tache_lier(stash, {"ecritures": True}, {"groupe_id": "50", "numero": 3, "scene_id": "99"})
+    assert not [t for t, _ in stash.ecritures if "sceneUpdate" in t]

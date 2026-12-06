@@ -1,5 +1,9 @@
 """Bobine : propose de ranger en Groupes de Stash les scènes d'un même film.
 
+Version 1.1.0 : lier à la main une scène manquante (onglet « Incomplets ») à une scène de Stash non reconnue :
+opération « lier » — la scène entre dans le groupe au numéro de la scène manquante, l'adresse GEVI de l'épisode
+s'ajoute à ses adresses, sa date est remplie si elle est vide (choix du 06/12/2026) ; annulable (retrait du groupe).
+
 Version 1.0.0 : fiche du groupe remplie quand le film est connu (seulement les champs vides, choix du 06/12/2026) :
 réalisateur et résumé de la fiche GEVI (sinon IAFD), adresses GEVI et IAFD ajoutées, tags = tous les tags des scènes
 du groupe, pochettes ; à la création, quand Bobine complète un groupe, et par le bouton « Compléter les fiches des
@@ -73,7 +77,7 @@ import urllib.parse
 import urllib.request
 from datetime import datetime, timezone
 
-VERSION = "1.0.0"
+VERSION = "1.1.0"
 ID_PLUGIN = "Bobine"
 DOSSIER = os.path.dirname(os.path.abspath(__file__))
 FICHIER_PROPOSITIONS = os.path.join(DOSSIER, "propositions.json")
@@ -323,6 +327,7 @@ REQ_GROUPE = ("query G($id: ID!) { findGroup(id: $id) { id name studio { id } sc
 REQ_GROUPES_NOM = ("query N($n: String!) { findGroups(group_filter: {name: {value: $n, modifier: EQUALS}},"
                    " filter: {per_page: -1}) { groups { id name studio { id } } } }")
 REQ_GROUPES_SCENE = "query S($id: ID!) { findScene(id: $id) { id groups { group { id } scene_index } } }"
+REQ_SCENE_LIEN = "query S($id: ID!) { findScene(id: $id) { id title date urls groups { group { id } scene_index } } }"
 MUT_SAUVEGARDE = "mutation { backupDatabase(input: {download: false}) }"
 MUT_GROUPE = "mutation C($i: GroupCreateInput!) { groupCreate(input: $i) { id name } }"
 MUT_SCENE = "mutation U($i: SceneUpdateInput!) { sceneUpdate(input: $i) { id } }"
@@ -1621,6 +1626,59 @@ def tache_fiches(stash: Connexion, reglages: dict) -> dict:
     return {"message": message, "faits": faits, "rien": rien}
 
 
+def tache_lier(stash: Connexion, reglages: dict, args: dict) -> dict:
+    """Lien fait à la main sur la page : scène manquante n° `numero` du groupe `groupe_id` = scène `scene_id` de Stash.
+    La scène entre dans le groupe à ce numéro (ses autres groupes gardés), l'adresse GEVI de l'épisode s'ajoute à ses
+    adresses, sa date est remplie si elle est vide. Annulable comme une création (retrait du groupe seulement)."""
+    stash.ecritures_autorisees = bool(reglages.get("ecritures"))
+    gid, sid = str(args.get("groupe_id") or ""), str(args.get("scene_id") or "")
+    try:
+        numero = int(args.get("numero"))
+    except (TypeError, ValueError):
+        raise Refus("numéro de scène illisible") from None
+    if not gid or not sid or not 0 <= numero <= 999:
+        raise Refus("lien incomplet (groupe, numéro, scène)")
+    donnees = lire_calcul()
+    inc = next((g for g in donnees.get("incomplets") or [] if str(g["groupe"]["id"]) == gid), None)
+    manquante = next((m for m in (inc or {}).get("manquantes") or [] if int(m["numero"]) == numero), None)
+    if not manquante:
+        raise Refus("cette scène manquante n'est plus dans le dernier calcul : recharger la page")
+    if not stash.ecritures_autorisees:
+        raise Refus("« Autoriser les écritures » n'est pas coché dans les réglages de Bobine")
+    s = stash.requete(REQ_SCENE_LIEN, {"id": sid}).get("findScene")
+    if not s:
+        raise Refus(f"la scène {sid} n'existe pas dans Stash")
+    groupes_s = [{"group_id": str(g["group"]["id"]), "scene_index": g.get("scene_index")}
+                 for g in s.get("groups") or [] if g.get("group")]
+    if any(g["group_id"] == gid for g in groupes_s):
+        raise Refus(f"« {s.get('title') or sid} » est déjà dans ce groupe")
+    sauvegarder_si_besoin(stash, donnees)
+    entree = {"id": sid, "groups": groupes_s + [{"group_id": gid, "scene_index": numero}]}
+    ajouts = ["groupe"]
+    adresse_ep = manquante.get("adresse")
+    if adresse_ep and adresse_ep not in (s.get("urls") or []):
+        entree["urls"] = list(s.get("urls") or []) + [adresse_ep]
+        ajouts.append("adresse GEVI")
+    if not s.get("date") and manquante.get("date"):
+        entree["date"] = manquante["date"]
+        ajouts.append("date")
+    stash.ecrire(MUT_SCENE, {"i": entree})
+    creations = lire_creations()
+    nom_groupe = inc["groupe"]["name"]
+    creations.append({"groupe_id": gid, "nom": nom_groupe, "cree": False, "scenes_ajoutees": [sid],
+                      "cle": f"lien|{gid}|{numero}", "studio": inc["groupe"].get("studio") or "", "origine": "lien",
+                      "date": maintenant(), "calcul": (donnees.get("resume") or {}).get("date") or "",
+                      "numero": max([c["numero"] for c in creations] + [0]) + 1})
+    ecrire_json(FICHIER_CREATIONS, creations, indent=1)
+    inc["manquantes"] = [m for m in inc["manquantes"] if int(m["numero"]) != numero]
+    inc["presentes"] = int(inc.get("presentes") or 0) + 1
+    donnees["incomplets"] = [g for g in donnees["incomplets"] if g["manquantes"]]
+    ecrire_json(FICHIER_PROPOSITIONS, donnees, indent=1)
+    message = (f"« {s.get('title') or sid} » liée à la scène {numero} de « {nom_groupe} » ({', '.join(ajouts)})")
+    journal("i", f"Bobine : {message}")
+    return {"message": message}
+
+
 def tache_refuser(args: dict) -> dict:
     """Mémorise un refus (dans le dossier du plugin, rien n'est écrit dans Stash)."""
     cle = str(args.get("cle") or "")
@@ -1729,6 +1787,8 @@ def principal(entree: dict) -> dict:
             return {"output": tache_creer_lot(stash, lire_reglages(stash), args)}
         if mode in ("fiches", "pochettes"):
             return {"output": tache_fiches(stash, lire_reglages(stash))}
+        if mode == "lier":
+            return {"output": tache_lier(stash, lire_reglages(stash), args)}
         if mode == "refuser":
             return {"output": tache_refuser(args)}
         if mode == "ne_plus_refuser":

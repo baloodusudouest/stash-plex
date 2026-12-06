@@ -1,5 +1,11 @@
 # Changements
 
+## Plugin Bobine 1.1.0 — 06/12/2026
+- Demande de Julien : pouvoir lier une scène considérée comme absente à une scène qui est dans Stash mais n'a pas été reconnue.
+- Onglet « Incomplets » : bouton **« Lier… »** sur chaque scène manquante → recherche dans Stash (champ prérempli avec le nom GEVI, 24 résultats avec vignette, durée, date, studio, groupes ; une scène déjà dans le groupe est grisée) → **« Lier »** après confirmation.
+- Opération `lier` (choix de Julien) : la scène **entre dans le groupe** au numéro de la scène manquante (ses autres groupes gardés), l'**adresse GEVI de l'épisode** s'ajoute à ses adresses (reconnue aux calculs suivants), sa **date** est remplie si elle est vide. Sauvegarde de la base avant, journal des créations (origine « lien ») ; **Annuler** la retire du groupe (l'adresse et la date restent).
+- Tests : 2 de plus.
+
 ## 0.12.0 — 06/12/2026 (ordre des collections)
 - Demande de Julien : dans Plex, les performers, puis les tags favoris, puis les studios, puis les sites, puis les films.
 - **Fiche d'une vidéo** : collections posées dans cet ordre (avant : site, studio, performers, tags, film).
