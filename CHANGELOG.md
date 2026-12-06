@@ -1,5 +1,12 @@
 # Changements
 
+## Plugin Bobine 1.2.0 — 06/12/2026
+- Demande de Julien : dans « Lier… », un champ pour filtrer par studio, et choisir si la recherche porte sur le nom ou sur la description.
+- **Nom / Description** : deux boutons ; la recherche porte sur le titre de la scène ou sur sa description (filtre `title` ou `details` de Stash, « contient ») ; en mode description, un extrait de la description s'affiche sous chaque résultat.
+- **Studio** : champ avec la liste des studios de Stash (un réseau inclut ses sites), bouton « studio du groupe » ; un studio seul suffit pour lister ses scènes.
+- 30 résultats au plus, avec le nombre total quand il y en a plus.
+- Test JavaScript complété (filtre envoyé à Stash).
+
 ## Plugin Bobine 1.1.1 — 06/12/2026
 - Demande de Julien : « Lier… » commence la recherche avec le nom GEVI **sans** « Part N », « Scene N », « Episode N », « Pt. », « Chapter »… ni ce qui suit (ex. « Titre: Episode 1 » → « Titre ») ; le nom reste entier s'il n'est fait que de ça (« Scene 4 »).
 - Test JavaScript lancé par la CI (`tests/js/texte_recherche.test.js`).

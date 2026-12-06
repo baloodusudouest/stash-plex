@@ -20,5 +20,16 @@ for (const [entree, attendu] of cas) {
   const r = f(entree);
   if (r !== attendu) { echecs += 1; console.error(`NON : ${JSON.stringify(entree)} → ${JSON.stringify(r)}, attendu ${JSON.stringify(attendu)}`); }
 }
-console.log(`${cas.length - echecs}/${cas.length} cas justes`);
+// Filtre de recherche : nom ou description, studio avec ses sites.
+const g = window.__bobine.filtreRecherche;
+const attendus = [
+  [g(" Voyage ", "nom", ""), { title: { value: "Voyage", modifier: "INCLUDES" } }],
+  [g("plage", "description", "7"), { details: { value: "plage", modifier: "INCLUDES" },
+    studios: { value: ["7"], modifier: "INCLUDES", depth: -1 } }],
+  [g("", "nom", "7"), { studios: { value: ["7"], modifier: "INCLUDES", depth: -1 } }],
+];
+for (const [r, a] of attendus) {
+  if (JSON.stringify(r) !== JSON.stringify(a)) { echecs += 1; console.error(`NON : ${JSON.stringify(r)}`); }
+}
+console.log(`${cas.length + attendus.length - echecs}/${cas.length + attendus.length} cas justes`);
 process.exit(echecs ? 1 : 0);

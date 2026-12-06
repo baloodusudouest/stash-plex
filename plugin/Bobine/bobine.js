@@ -1,4 +1,4 @@
-// Bobine 1.1.1 — page « Regroupements » dans Stash (/plugin/bobine).
+// Bobine 1.2.0 — page « Regroupements » dans Stash (/plugin/bobine).
 // Sans JSX ni outil de construction : React de Stash par PluginApi.React.createElement.
 // Toutes les écritures passent par le script Python (runPluginOperation / runPluginTask) et ses garde-fous :
 // réglage « Autoriser les écritures », sauvegarde de la base avant la première écriture, journal des créations.
@@ -321,8 +321,27 @@
   // Onglet « Incomplets » : groupes de Stash auxquels il manque des scènes (fiche GEVI, ou trous dans les Part N).
 
   // Recherche d'une scène de Stash pour la lier à une scène manquante (lecture seule : findScenes).
-  const REQ_RECHERCHE = "query R($q: String) { findScenes(filter: {q: $q, per_page: 24, sort: \"title\", direction: ASC})"
-    + " { scenes { id title date studio { name } files { duration } groups { group { id name } } } } }";
+  // Choix de Julien (06/12/2026) : chercher dans le nom OU dans la description, et filtrer par studio (sites compris).
+  const REQ_RECHERCHE = "query R($s: SceneFilterType) { findScenes(filter: {per_page: 30, sort: \"title\", direction: ASC},"
+    + " scene_filter: $s) { count scenes { id title date details studio { name } files { duration } groups { group { id name } } } } }";
+  const REQ_STUDIOS = "query { findStudios(filter: {per_page: -1, sort: \"name\", direction: ASC}) { studios { id name } } }";
+  let studiosEnCache = null;
+
+  async function listeStudios() {
+    if (!studiosEnCache) {
+      const d = await graphql(REQ_STUDIOS);
+      studiosEnCache = (d.findStudios && d.findStudios.studios) || [];
+    }
+    return studiosEnCache;
+  }
+
+  function filtreRecherche(texte, dans, studioId) {
+    const s = {};
+    const q = texte.trim();
+    if (q) s[dans === "description" ? "details" : "title"] = { value: q, modifier: "INCLUDES" };
+    if (studioId) s.studios = { value: [String(studioId)], modifier: "INCLUDES", depth: -1 };
+    return s;
+  }
 
   // Texte de départ de la recherche (demande de Julien, 06/12/2026) : le nom GEVI sans « Part N », « Scene N »,
   // « Episode N »… (mêmes mots que bobine.py), sauf si le nom n'est fait que de ça.
@@ -343,24 +362,38 @@
   function Lier(props) {
     const { groupe, manquante, ecritures, onLier, onFermer } = props;
     const [texte, setTexte] = useState(texteDeRecherche(manquante.nom));
+    const [dans, setDans] = useState("nom");                 // « nom » ou « description »
+    const [studios, setStudios] = useState([]);
+    const [studioTexte, setStudioTexte] = useState("");
     const [resultats, setResultats] = useState(null);
+    const [total, setTotal] = useState(0);
     const [erreur, setErreur] = useState("");
     const [envoi, setEnvoi] = useState(false);
 
     useEffect(() => {
+      listeStudios().then(setStudios).catch(() => setStudios([]));
+    }, []);
+
+    const studio = studios.find((x) => normaliser(x.name) === normaliser(studioTexte.trim()));
+
+    useEffect(() => {
       let fini = false;
       const q = texte.trim();
-      if (q.length < 2) { setResultats([]); return undefined; }
+      if (q.length < 2 && !studio) { setResultats([]); setTotal(0); return undefined; }
       const minuterie = setTimeout(async () => {
         try {
-          const d = await graphql(REQ_RECHERCHE, { q });
-          if (!fini) { setResultats((d.findScenes && d.findScenes.scenes) || []); setErreur(""); }
+          const d = await graphql(REQ_RECHERCHE, { s: filtreRecherche(q.length >= 2 ? q : "", dans, studio && studio.id) });
+          if (!fini) {
+            setResultats((d.findScenes && d.findScenes.scenes) || []);
+            setTotal((d.findScenes && d.findScenes.count) || 0);
+            setErreur("");
+          }
         } catch (e) {
           if (!fini) setErreur(e.message);
         }
       }, 400);
       return () => { fini = true; clearTimeout(minuterie); };
-    }, [texte]);
+    }, [texte, dans, studio && studio.id]);
 
     async function choisir(s) {
       if (!window.confirm(`Lier « ${s.title || "scène " + s.id} » à la scène ${manquante.numero} de « ${groupe.name} » ?\n`
@@ -373,12 +406,30 @@
     return h("div", { className: "bobine-lier" },
       h("div", { className: "bobine-filtres" },
         h("input", { type: "search", className: "form-control text-input", autoFocus: true, value: texte,
-          placeholder: "Titre de la scène dans Stash…", onChange: (e) => setTexte(e.target.value) }),
+          placeholder: dans === "description" ? "Mots de la description…" : "Nom de la scène dans Stash…",
+          onChange: (e) => setTexte(e.target.value) }),
+        h("div", { className: "btn-group btn-group-sm", role: "group", "aria-label": "chercher dans" },
+          ["nom", "description"].map((x) =>
+            h("button", { key: x, type: "button", className: "btn " + (dans === x ? "btn-primary" : "btn-secondary"),
+              onClick: () => setDans(x), "aria-pressed": dans === x }, x === "nom" ? "Nom" : "Description"))),
+        h("input", { type: "search", className: "form-control text-input bobine-studio-filtre", list: "bobine-studios",
+          placeholder: "Studio (tous)", value: studioTexte, onChange: (e) => setStudioTexte(e.target.value),
+          title: "un studio inclut ses sites" }),
+        h("datalist", { id: "bobine-studios" }, studios.map((x) => h("option", { key: x.id, value: x.name }))),
+        groupe.studio
+          ? h("button", { className: "btn btn-link btn-sm", onClick: () => setStudioTexte(groupe.studio) },
+              `studio du groupe`)
+          : null,
         h("button", { className: "btn btn-link btn-sm", onClick: onFermer }, "Fermer")),
+      studioTexte.trim() && !studio
+        ? h("div", { className: "bobine-details" }, "Studio inconnu : choisir dans la liste.") : null,
       erreur ? h("div", { className: "bobine-message bobine-erreur" }, erreur) : null,
       resultats === null ? h("div", { className: "bobine-details" }, "Recherche…")
-        : !resultats.length ? h("div", { className: "bobine-details" }, "Aucune scène trouvée : raccourcir ou changer le texte.")
-        : h("table", { className: "bobine-scenes" }, h("tbody", null, resultats.map((s) => {
+        : !resultats.length ? h("div", { className: "bobine-details" }, "Aucune scène trouvée : raccourcir ou changer le texte, ou le studio.")
+        : h(React.Fragment, null,
+          total > resultats.length
+            ? h("div", { className: "bobine-details" }, `${resultats.length} premières sur ${total} : préciser la recherche.`) : null,
+          h("table", { className: "bobine-scenes" }, h("tbody", null, resultats.map((s) => {
             const dejaDedans = (s.groups || []).some((g) => g.group && String(g.group.id) === String(groupe.id));
             const duree_ = s.files && s.files[0] ? duree(s.files[0].duration) : "";
             return h("tr", { key: s.id, className: dejaDedans ? "bobine-ecartee" : "" },
@@ -390,12 +441,15 @@
                 h("div", { className: "bobine-details" },
                   [duree_, s.date, s.studio && s.studio.name,
                    s.groups && s.groups.length ? "groupes : " + s.groups.map((g) => g.group && g.group.name).filter(Boolean).join(", ") : null]
-                    .filter(Boolean).join(" · "))),
+                    .filter(Boolean).join(" · ")),
+                dans === "description" && s.details
+                  ? h("div", { className: "bobine-details bobine-extrait" }, s.details.slice(0, 220) + (s.details.length > 220 ? "…" : ""))
+                  : null),
               h("td", { className: "bobine-position" },
                 h("button", { className: "btn btn-primary btn-sm", disabled: !ecritures || envoi || dejaDedans,
                   title: dejaDedans ? "déjà dans ce groupe" : ecritures ? "lier cette scène" : "« Autoriser les écritures » n'est pas coché",
                   onClick: () => choisir(s) }, envoi ? "…" : "Lier")));
-          }))));
+          })))));
   }
 
   function Incomplets(props) {
@@ -832,7 +886,7 @@
   // ---------------------------------------------------------------------------------------------------------
   // Route et bouton dans la barre de Stash
 
-  window.__bobine = { texteDeRecherche };                // pour les tests
+  window.__bobine = { texteDeRecherche, filtreRecherche };                // pour les tests
 
   PluginApi.register.route(ROUTE, Page);
 
