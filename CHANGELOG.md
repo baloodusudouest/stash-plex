@@ -1,5 +1,12 @@
 # Changements
 
+## 0.12.0 — 06/12/2026 (ordre des collections)
+- Demande de Julien : dans Plex, les performers, puis les tags favoris, puis les studios, puis les sites, puis les films.
+- **Fiche d'une vidéo** : collections posées dans cet ordre (avant : site, studio, performers, tags, film).
+- **Onglet Collections** : chaque collection de stash-plex reçoit un **titre de tri caché** et verrouillé (« 1 Performer: … », « 2 <tag favori> », « 3 Studio: … », « 4 Site: … », « 5 Film: … ») ; le titre affiché ne change pas. Posé une fois que Plex a créé la collection, et pour les collections déjà existantes au démarrage puis chaque nuit (reconnues par leur préfixe, ou par le nom d'un tag favori) ; une collection faite à la main n'est pas touchée.
+- **Catégories** : rien à changer, tous les tags de chaque scène sont déjà envoyés comme genres, et l'onglet « Catégories » de Plex est fabriqué à partir des genres (Plex le met à jour de lui-même, souvent pendant la nuit).
+- Tests : 2 de plus.
+
 ## Plugin Bobine 1.0.0 — 06/12/2026
 - Demande de Julien : quand le film est connu, remplir le réalisateur, l'adresse, le résumé et les tags du groupe (tags tirés de ses scènes).
 - **Fiche du groupe** (choix de Julien : seulement les champs vides) : **réalisateur** et **résumé** de la fiche GEVI du film (vu le 06/12/2026 : « Production Credits » → liens director/N ; paragraphes après « Description source: »), sinon ceux du scraper IAFD ; **adresses** GEVI et IAFD ajoutées à celles du groupe ; **tags** = tous les tags des scènes du groupe, ajoutés aux siens ; **pochettes** avant et arrière (comme en 0.9.0). Rien n'est jamais remplacé.

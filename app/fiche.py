@@ -124,22 +124,50 @@ def fiche(scene: dict, reglages: Reglages, photos: dict[str, str] | None = None)
     return m
 
 
-def collections(scene: dict, reglages: Reglages, performers_favoris: set[str], tags_favoris: set[str],
-                film: str | None = None) -> list[str]:
-    """Collections voulues pour une scène, sans doublon, dans un ordre stable."""
-    noms: list[str] = []
+# Ordre voulu par Julien (06/12/2026), sur la fiche d'une vidéo et dans l'onglet Collections : performers, tags
+# favoris, studios (réseaux), sites, films.
+RANG_PERFORMER, RANG_TAG, RANG_STUDIO, RANG_SITE, RANG_FILM = 1, 2, 3, 4, 5
+
+
+def collections_rangees(scene: dict, reglages: Reglages, performers_favoris: set[str], tags_favoris: set[str],
+                        film: str | None = None) -> list[tuple[str, int]]:
+    """Collections voulues pour une scène avec leur rang, sans doublon, dans l'ordre voulu."""
+    noms: list[tuple[str, int]] = []
     studio = scene.get("studio") or {}
-    if studio.get("name"):
-        noms.append(reglages.prefixe_site + studio["name"])
-        parent = (studio.get("parent_studio") or {}).get("name") or studio["name"]
-        noms.append(reglages.prefixe_studio + parent)
     for p in scene.get("performers") or []:
         if str(p.get("id")) in performers_favoris and p.get("name"):
-            noms.append(reglages.prefixe_performer + p["name"])
+            noms.append((reglages.prefixe_performer + p["name"], RANG_PERFORMER))
     for t in scene.get("tags") or []:
         if str(t.get("id")) in tags_favoris and t.get("name"):
-            noms.append(reglages.prefixe_tag + t["name"])
+            noms.append((reglages.prefixe_tag + t["name"], RANG_TAG))
+    if studio.get("name"):
+        parent = (studio.get("parent_studio") or {}).get("name") or studio["name"]
+        noms.append((reglages.prefixe_studio + parent, RANG_STUDIO))
+        noms.append((reglages.prefixe_site + studio["name"], RANG_SITE))
     if film:
-        noms.append(reglages.prefixe_film + film)
+        noms.append((reglages.prefixe_film + film, RANG_FILM))
     vus: set[str] = set()
-    return [n for n in noms if not (n in vus or vus.add(n))]
+    return [(n, r) for n, r in noms if not (n in vus or vus.add(n))]
+
+
+def collections(scene: dict, reglages: Reglages, performers_favoris: set[str], tags_favoris: set[str],
+                film: str | None = None) -> list[str]:
+    """Noms des collections voulues pour une scène, dans l'ordre voulu."""
+    return [n for n, _ in collections_rangees(scene, reglages, performers_favoris, tags_favoris, film)]
+
+
+def titre_de_tri(nom: str, rang: int) -> str:
+    """Titre de tri (caché) d'une collection : « 1 Performer: X », « 3 Studio: Y »… (Plex trie l'onglet Collections
+    par ce titre)."""
+    return f"{rang} {nom}"
+
+
+def rang_par_prefixe(titre: str, reglages: Reglages, tags_favoris_noms: set[str]) -> int | None:
+    """Rang d'une collection existante d'après son titre (préfixes de stash-plex, ou nom d'un tag favori)."""
+    for prefixe, rang in ((reglages.prefixe_performer, RANG_PERFORMER), (reglages.prefixe_studio, RANG_STUDIO),
+                          (reglages.prefixe_site, RANG_SITE), (reglages.prefixe_film, RANG_FILM)):
+        if prefixe and titre.startswith(prefixe):
+            return rang
+    if titre[len(reglages.prefixe_tag):] in tags_favoris_noms and titre.startswith(reglages.prefixe_tag):
+        return RANG_TAG
+    return None

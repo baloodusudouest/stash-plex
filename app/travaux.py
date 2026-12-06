@@ -13,7 +13,8 @@ from PIL import Image
 from .affiche import VERSION as VERSION_AFFICHE
 from .affiche import affiche, pochette_reseau, pochette_site, version_affiche
 from .config import Reglages
-from .fiche import adresse_iafd, collections, normaliser, numero_partie, titre_de_base
+from .fiche import (adresse_iafd, collections_rangees, normaliser, numero_partie, rang_par_prefixe, titre_de_base,
+                    titre_de_tri)
 from .jaquettes import Jaquettes
 from .plex import Plex
 from .stash import Stash
@@ -56,6 +57,8 @@ class Travaux:
         self.portraits_faits: set[str] = set()
         self.studios: dict[str, tuple[str, str, str, dict]] = {}   # clé → (section, titre, « site » | « reseau », studio)
         self.studios_faits: set[str] = set()
+        self.tris: dict[str, tuple[str, str, str]] = {}      # clé → (section, titre, titre de tri) à poser
+        self.tris_faits: set[str] = set()
         self.en_attente: dict[tuple[str, str], tuple[float, int]] = {}   # (nature, scène) → (échéance, essai)
         self.affiches_envoyees: dict[str, str] = {}                      # scène → capture déjà envoyée
         self._verrou = threading.Lock()
@@ -116,6 +119,8 @@ class Travaux:
                     self._portrait(sid, essai)
                 elif nature == "studio":
                     self._pochette_studio(sid, essai)
+                elif nature == "tri":
+                    self._trier(sid, essai)
                 else:
                     self._poser(sid, essai)
             except Exception as e:   # une scène en échec ne bloque pas les autres
@@ -142,8 +147,15 @@ class Travaux:
             return
         perf, tags = self.stash.favoris()
         film = self._film(scene) if self.reglages.films else None   # regroupement des films : en pause par défaut
-        self.plex.poser_collections(sid, collections(scene, self.reglages, perf, tags, film))
+        rangees = collections_rangees(scene, self.reglages, perf, tags, film)
+        self.plex.poser_collections(sid, [n for n, _ in rangees])
         section_scene = self.plex.element(sid, reconstruire=False)[1]
+        for nom, rang in rangees:                  # ordre de l'onglet Collections : titre de tri caché
+            cle_t = normaliser(nom)
+            if cle_t not in self.tris_faits and cle_t not in self.tris:
+                self.tris[cle_t] = (section_scene, nom, titre_de_tri(nom, rang))
+                with self._verrou:
+                    self.en_attente[("tri", cle_t)] = (time.monotonic() + 30.0, 0)
         studio = scene.get("studio") or {}
         if studio.get("id") and studio.get("name"):     # pochettes des collections Site et Studio (réseau)
             parent = studio.get("parent_studio") or {}
@@ -258,6 +270,45 @@ class Travaux:
         else:                                        # site, ou « réseau » sans sites (studio sans parent)
             image = pochette_site(self.stash.captures_studio(str(studio["id"])), logo, nom)
         self.plex.illustrer_collection(cle_plex, image, titre)
+
+    def _trier(self, cle: str, essai: int) -> None:
+        """Titre de tri d'une collection (posé une fois que Plex l'a créée)."""
+        infos = self.tris.get(cle)
+        if not infos or not self.plex:
+            return
+        section, titre, titre_tri = infos
+        collection = self.plex.collection(section, titre)
+        if collection is None:
+            if essai < 3:
+                with self._verrou:
+                    self.en_attente[("tri", cle)] = (time.monotonic() + 60.0 * (essai + 1), essai + 1)
+            return
+        self.tris.pop(cle, None)
+        self.tris_faits.add(cle)
+        if collection.get("titleSort") != titre_tri:
+            self.plex.trier_collection(section, str(collection["ratingKey"]), titre_tri, titre)
+
+    def trier_existantes(self) -> int:
+        """Pose le titre de tri des collections déjà créées (au démarrage, puis chaque nuit) ; rend le nombre posé."""
+        if not self.plex:
+            return 0
+        try:
+            tags = self.stash.tags_favoris_noms()
+        except Exception:
+            tags = set()
+        poses = 0
+        for section in sorted({sec for _, sec in self.plex.index.values()}):
+            for c in self.plex.collections_section(section):
+                titre = c.get("title") or ""
+                rang = rang_par_prefixe(titre, self.reglages, tags)
+                if rang is None:
+                    continue
+                voulu = titre_de_tri(titre, rang)
+                self.tris_faits.add(normaliser(titre))
+                if c.get("titleSort") != voulu:
+                    self.plex.trier_collection(section, str(c["ratingKey"]), voulu, titre)
+                    poses += 1
+        return poses
 
     def _portrait(self, cle: str, essai: int) -> None:
         """Pochette de la collection d'un performer favori : sa photo dans Stash, sinon celle de sa stash-box."""
@@ -424,5 +475,6 @@ class Travaux:
                 derniere_nuit = time.time()
                 try:
                     self.plex.construire_index()
+                    self.trier_existantes()
                 except Exception as e:
                     self.etat.erreur(f"index Plex : {e}")

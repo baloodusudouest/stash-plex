@@ -93,7 +93,7 @@ class FauxStash:
         if "findPerformers" in texte:
             return httpx.Response(200, json={"data": {"findPerformers": {"performers": [{"id": "7"}]}}})
         if "findTags" in texte:
-            return httpx.Response(200, json={"data": {"findTags": {"tags": [{"id": "2"}]}}})
+            return httpx.Response(200, json={"data": {"findTags": {"tags": [{"id": "2", "name": "Tag Deux"}]}}})
         return httpx.Response(400, json={"errors": [{"message": "inconnu"}]})
 
 
@@ -130,6 +130,7 @@ class FauxPlex:
         self.details: dict[str, dict] = {}             # clé Plex → {"title", "file"} (pour les enfants d'une collection)
         self.membres: dict[str, list[str]] = {}        # clé de collection → éléments, dans l'ordre
         self.tri: dict[str, str] = {}                  # clé de collection → collectionSort
+        self.titres_tri: dict[str, str] = {}           # clé de collection → titre de tri
 
     def __call__(self, requete: httpx.Request) -> httpx.Response:
         chemin, params = requete.url.path, dict(requete.url.params)
@@ -151,6 +152,9 @@ class FauxPlex:
                 return httpx.Response(404)
             return httpx.Response(200)
         if chemin == "/library/sections/3/all" and requete.method == "PUT":
+            if params.get("type") == "18" and "titleSort.value" in params:
+                self.titres_tri[params["id"]] = params["titleSort.value"]
+                return httpx.Response(200)
             for k, v in params.items():               # comme Plex : une collection naît quand on la pose
                 if k.startswith("collection["):
                     if v not in self.collections:
@@ -177,7 +181,8 @@ class FauxPlex:
             return httpx.Response(200)
         if chemin == "/library/sections/3/collections":
             titre = params.get("title", "")
-            meta = [{"ratingKey": c, "title": t, "collectionSort": self.tri.get(c, "0")}
+            meta = [{"ratingKey": c, "title": t, "collectionSort": self.tri.get(c, "0"),
+                     **({"titleSort": self.titres_tri[c]} if c in self.titres_tri else {})}
                     for t, c in self.collections.items() if titre.lower() in t.lower()]
             return httpx.Response(200, json={"MediaContainer": {"Metadata": meta}})
         if chemin.endswith("/posters"):

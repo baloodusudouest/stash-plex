@@ -149,6 +149,21 @@ class Plex:
         mc = self._get(f"/library/sections/{section}/collections", {"title": titre})
         return next((c for c in mc.get("Metadata") or [] if c.get("title") == titre), None)
 
+    def collections_section(self, section: str) -> list[dict]:
+        """Toutes les collections d'une section (titre, titre de tri, clé)."""
+        return self._get(f"/library/sections/{section}/collections").get("Metadata") or []
+
+    def trier_collection(self, section: str, cle: str, titre_tri: str, titre: str) -> bool:
+        """Pose le titre de tri (caché) d'une collection et le verrouille."""
+        if self.lecture_seule:
+            self._noter(f"[lecture seule] titre de tri de « {titre} » non posé")
+            return True
+        self.client.put(f"{self.url}/library/sections/{section}/all",
+                        params={"type": 18, "id": cle, "titleSort.value": titre_tri, "titleSort.locked": 1},
+                        headers=self._entetes()).raise_for_status()
+        self._noter(f"titre de tri « {titre_tri} » posé sur la collection « {titre} »")
+        return True
+
     def enfants(self, cle: str) -> list[dict]:
         """Éléments de la collection dans son ordre actuel."""
         return self._get(f"/library/collections/{cle}/children").get("Metadata") or []

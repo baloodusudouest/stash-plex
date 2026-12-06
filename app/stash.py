@@ -48,7 +48,7 @@ REQ_PERFORMERS_FAVORIS = (
     " filter: {per_page: -1}) { performers { id } } }"
 )
 REQ_TAGS_FAVORIS = (
-    "query TagsFavoris { findTags(tag_filter: {favorite: true}, filter: {per_page: -1}) { tags { id } } }"
+    "query TagsFavoris { findTags(tag_filter: {favorite: true}, filter: {per_page: -1}) { tags { id name } } }"
 )
 
 
@@ -235,7 +235,17 @@ class Stash:
         t = self.requete(REQ_TAGS_FAVORIS).get("findTags", {}).get("tags") or []
         resultat = ({x["id"] for x in p}, {x["id"] for x in t})
         self.cache.ecrire("favoris", resultat)
+        self.cache.ecrire("tags_favoris_noms", {x.get("name") or "" for x in t} - {""})
         return resultat
+
+    def tags_favoris_noms(self) -> set[str]:
+        """Noms des tags favoris (pour reconnaître leurs collections dans Plex)."""
+        noms = self.cache.lire("tags_favoris_noms")
+        if noms is None:
+            t = self.requete(REQ_TAGS_FAVORIS).get("findTags", {}).get("tags") or []
+            noms = {x.get("name") or "" for x in t} - {""}
+            self.cache.ecrire("tags_favoris_noms", noms)
+        return noms
 
     def portrait(self, performer: dict) -> bytes | None:
         """Photo du performer dans Stash (None si Stash n'a que son image par défaut)."""

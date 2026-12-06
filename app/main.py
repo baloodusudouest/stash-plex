@@ -50,6 +50,7 @@ def creer_app(reglages: Reglages | None = None, stash: Stash | None = None, plex
         if plex:
             try:
                 plex.construire_index()
+                travaux.trier_existantes()           # ordre de l'onglet Collections pour celles déjà créées
             except Exception as e:
                 etat.erreur(f"index Plex au démarrage : {e}")
 

@@ -57,7 +57,8 @@ def test_pose_collections_et_affiche(client, faux_plex):
     assert put[1] == "/library/sections/3/all"
     assert put[2]["id"] == "101" and put[2]["collection.locked"] == "1"
     noms = [v for k, v in sorted(put[2].items()) if k.startswith("collection[")]
-    assert noms == ["Site: Site Test", "Studio: Réseau Test", "Performer: Personne Sept", "Tag Deux"]
+    # Ordre voulu (06/12/2026) : performers, tags favoris, studios, sites (films ensuite).
+    assert noms == ["Performer: Personne Sept", "Tag Deux", "Studio: Réseau Test", "Site: Site Test"]
     assert [a[1] for a in faux_plex.ecritures() if a[0] == "POST" and a[1].startswith("/library/metadata/101/")] \
         == ["/library/metadata/101/posters"]
     assert faux_plex.affiches["101"] == [{"ratingKey": "upload://posters/0", "selected": True}]
@@ -156,3 +157,32 @@ def test_plus_d_art_dans_la_fiche(client):
     _, c = client
     m = c.get("/library/metadata/stash-1").json()["MediaContainer"]["Metadata"][0]
     assert "art" not in m and m["thumb"].endswith("/affiche?v=4")
+
+
+
+def test_titres_de_tri_des_collections(client, faux_plex):
+    """Onglet Collections : performers, tags favoris, studios, sites, films (titre de tri caché, verrouillé)."""
+    app, c = client
+    app.state.plex.construire_index()
+    c.get("/library/metadata/stash-1")
+    app.state.travaux.traiter_dus(float("inf"))
+    app.state.travaux.traiter_dus(float("inf"))          # titres de tri posés une fois les collections créées
+    tris = {a[2]["titleSort.value"]: a[2] for a in faux_plex.ecritures() if "titleSort.value" in a[2]}
+    assert set(tris) == {"1 Performer: Personne Sept", "2 Tag Deux", "3 Studio: Réseau Test", "4 Site: Site Test"}
+    assert all(v["type"] == "18" and v["titleSort.locked"] == "1" for v in tris.values())
+    # Pas reposés ensuite.
+    c.get("/library/metadata/stash-1")
+    app.state.travaux.traiter_dus(float("inf"))
+    app.state.travaux.traiter_dus(float("inf"))
+    assert len([a for a in faux_plex.ecritures() if "titleSort.value" in a[2]]) == 4
+
+
+def test_titres_de_tri_des_collections_existantes(client, faux_plex):
+    app, c = client
+    app.state.plex.construire_index()
+    faux_plex.collections.update({"Film: Un Film": "6001", "Performer: Untel": "6002", "Ma collection à moi": "6003",
+                                  "Tag Deux": "6004"})
+    faux_plex.titres_tri["6002"] = "1 Performer: Untel"           # déjà bon : pas réécrit
+    assert app.state.travaux.trier_existantes() == 2
+    tris = sorted(a[2]["titleSort.value"] for a in faux_plex.ecritures() if "titleSort.value" in a[2])
+    assert tris == ["2 Tag Deux", "5 Film: Un Film"]               # « Ma collection à moi » : intouchée
