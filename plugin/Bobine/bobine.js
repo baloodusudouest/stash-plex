@@ -1,4 +1,4 @@
-// Bobine 0.5.0 — page « Regroupements » dans Stash (/plugin/bobine).
+// Bobine 0.6.0 — page « Regroupements » dans Stash (/plugin/bobine).
 // Sans JSX ni outil de construction : React de Stash par PluginApi.React.createElement.
 // Toutes les écritures passent par le script Python (runPluginOperation / runPluginTask) et ses garde-fous :
 // réglage « Autoriser les écritures », sauvegarde de la base avant la première écriture, journal des créations.
@@ -107,6 +107,7 @@
     gevi_acteurs: "GEVI (acteurs)",
     film_entier: "film entier",
     studios_reunis: "studios réunis",
+    meme_reseau: "même réseau",
   };
 
   function duree(secondes) {
@@ -154,7 +155,7 @@
   // Carte d'une proposition
 
   function Carte(props) {
-    const { p, ecritures, occupe, encours, onCreer, onRefuser } = props;
+    const { p, ecritures, occupe, encours, onCreer, onRefuser, homonymes, onReunir, onSeparer } = props;
     const [choix, setChoix] = useState(() => {
       const c = {};
       p.scenes.forEach((sc) => {
@@ -183,7 +184,7 @@
 
     function creer() {
       const liste = pris.map((sc) => ({ id: sc.id, position: Number(choix[sc.id].position) }));
-      onCreer(p, modifie ? liste : null);
+      onCreer(p, modifie || p.cles_reunies ? liste : null);
     }
 
     const bloque = !ecritures || occupe || !pris.length || !positionsOk;
@@ -253,6 +254,17 @@
         { className: "bobine-actions" },
         enDouble ? h("span", { className: "bobine-note" }, "deux scènes à la même position") : null,
         modifie ? h("span", { className: "bobine-note" }, "choix modifié") : null,
+        p.cles_reunies
+          ? h("span", { className: "bobine-note bobine-note-info" },
+              `réuni avec ${p.reunis.map((x) => x.studio.name).join(", ")} — studio du groupe : ${p.studio_groupe}`)
+          : null,
+        p.cles_reunies
+          ? h("button", { className: "btn btn-link btn-sm", disabled: occupe, onClick: () => onSeparer(p) }, "Séparer")
+          : null,
+        (homonymes || []).map((x) =>
+          h("button", { key: x.cle, className: "btn btn-secondary btn-sm", disabled: occupe, onClick: () => onReunir(p, x),
+            title: "même titre chez un autre studio : un seul groupe pour les deux" },
+            `Réunir avec ${x.studio.name || "(sans studio)"} (${x.scenes.length})`)),
         h("button", { className: "btn btn-secondary btn-sm", disabled: occupe, onClick: () => onRefuser(p),
           title: "ne plus proposer ce film (rien n'est écrit dans Stash)" }, "Refuser"),
         h("button", { className: "btn btn-primary btn-sm", disabled: bloque, title: motif, onClick: creer },
@@ -287,7 +299,8 @@
       ),
       ouvert
         ? studio.propositions.map((p) =>
-            h(Carte, { key: p.cle, p, ecritures, encours: !!occupes[p.cle],
+            h(Carte, { key: p.cle + "+" + (p.cles_reunies || []).join("+"), p, ecritures, encours: !!occupes[p.cle],
+              homonymes: props.homonymes(p), onReunir: props.onReunir, onSeparer: props.onSeparer,
               // Une seule écriture à la fois (le journal des créations est un fichier) : tout attend la précédente.
               occupe: Object.values(occupes).some(Boolean) || !!travail, onCreer, onRefuser }))
         : null
@@ -364,10 +377,52 @@
     const propositions = (donnees && donnees.propositions) || [];
     const ecritures = !!(donnees && donnees.ecritures);
 
+    // Réunions à la main : clé de la carte gardée → clés des propositions réunies avec elle (même titre).
+    const [reunions, setReunions] = useState({});
+    const parCle = useMemo(() => new Map(propositions.map((p) => [p.cle, p])), [propositions]);
+    const titreDe = (cle) => cle.slice(cle.indexOf("|") + 1);
+
+    const reunie = useCallback((p) => {
+      const autres = (reunions[p.cle] || []).map((c) => parCle.get(c)).filter(Boolean);
+      if (!autres.length) return p;
+      const toutes = [p].concat(autres);
+      const garde = toutes.slice().sort((a, b) => b.scenes.length - a.scenes.length)[0];
+      const vues = new Set();
+      const scenes = [];
+      toutes.forEach((x) => x.scenes.forEach((sc) => {
+        if (!vues.has(sc.id)) { vues.add(sc.id); scenes.push(sc); }
+      }));
+      scenes.sort((a, b) => a.position - b.position || Number(a.id) - Number(b.id));
+      return Object.assign({}, p, {
+        scenes, sure: false, reunis: autres, cles_reunies: autres.map((x) => x.cle),
+        studio_groupe: garde.studio.name || "(sans studio)",
+        indices: Array.from(new Set([].concat(...toutes.map((x) => x.indices), ["studios_reunis"]))),
+      });
+    }, [reunions, parCle]);
+
+    const cachees = useMemo(() => new Set([].concat(...Object.values(reunions))), [reunions]);
+
+    const homonymes = useCallback((p) => {
+      if (cachees.has(p.cle)) return [];
+      const deja = new Set(reunions[p.cle] || []);
+      return propositions.filter((x) => x.cle !== p.cle && !deja.has(x.cle) && !cachees.has(x.cle)
+        && !reunions[x.cle] && titreDe(x.cle) === titreDe(p.cle));
+    }, [propositions, reunions, cachees]);
+
+    function reunir(p, x) {
+      setReunions((r) => Object.assign({}, r, { [p.cle]: (r[p.cle] || []).concat([x.cle]) }));
+    }
+
+    function separer(p) {
+      setReunions((r) => { const n = Object.assign({}, r); delete n[p.cle]; return n; });
+    }
+
     const studios = useMemo(() => {
       const q = normaliser(recherche.trim());
       const par = new Map();
-      propositions.forEach((p) => {
+      propositions.forEach((brute) => {
+        if (cachees.has(brute.cle)) return;
+        const p = reunie(brute);
         if (suresSeules && !p.sure) return;
         if (q) {
           const texte = normaliser([p.titre, p.studio.name].concat(p.scenes.map((s) => s.titre)).join(" "));
@@ -378,14 +433,16 @@
         par.get(id).propositions.push(p);
       });
       return Array.from(par.values()).sort((a, b) => (a.nom || "").localeCompare(b.nom || "", "fr"));
-    }, [propositions, recherche, suresSeules]);
+    }, [propositions, recherche, suresSeules, cachees, reunie]);
 
     async function creer(p, scenes) {
       setOccupes((o) => Object.assign({}, o, { [p.cle]: true }));
       try {
         const args = { mode: "creer", cle: p.cle };
         if (scenes) args.scenes = JSON.stringify(scenes);
+        if (p.cles_reunies) args.avec = JSON.stringify(p.cles_reunies);
         const r = await operation(args);
+        if (p.cles_reunies) separer(p);
         dire(r && r.message ? r.message : `« ${p.titre} » fait`);
         await charger();
       } catch (e) {
@@ -433,7 +490,11 @@
     async function lot(studio, nombre) {
       if (!window.confirm(`Créer (ou compléter) ${nombre} films de « ${studio.nom} » ? La base de Stash est sauvegardée avant la première écriture du calcul.`)) return;
       try {
-        const id = await tache(null, { mode: "creer_lot", studio: studio.id }, `Bobine : lot « ${studio.nom} »`);
+        // Les propositions réunies à la main (pas encore créées) restent hors du lot.
+        const sauf = [].concat(...Object.keys(reunions).map((c) => [c].concat(reunions[c])));
+        const args = { mode: "creer_lot", studio: studio.id };
+        if (sauf.length) args.sauf = JSON.stringify(sauf);
+        const id = await tache(null, args, `Bobine : lot « ${studio.nom} »`);
         setTravail({ id, libelle: `Lot « ${studio.nom} »`, progression: 0 });
       } catch (e) {
         dire(e.message, "erreur");
@@ -534,6 +595,7 @@
                 ouvert: tousOuverts || !!ouverts[s.id],
                 basculer: () => setOuverts((o) => Object.assign({}, o, { [s.id]: !o[s.id] })),
                 onCreer: creer, onRefuser: refuser, onLot: lot,
+                homonymes, onReunir: reunir, onSeparer: separer,
               }))
           : h("div", { className: "bobine-vide" }, resume ? "Rien à proposer." : "Lancer « Recalculer » pour chercher les films.")
       );

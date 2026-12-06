@@ -1,5 +1,9 @@
 """Bobine : propose de ranger en Groupes de Stash les scènes d'un même film.
 
+Version 0.6.0 : même titre chez deux studios du même réseau (même studio parent), numéros de partie sans
+chevauchement → un seul film, au studio qui a le plus de scènes, toujours sûr ; réunion à la main sur la page
+(« Réunir avec… », argument `avec` de l'opération creer) pour les autres cas.
+
 Version 0.5.0 (étape 3) :
   - page « Regroupements » dans Stash (bobine.js) : propositions rangées par studio, création d'un film (scènes et
     positions choisies), création des propositions sûres d'un studio en un lot, refus mémorisés, annulation ;
@@ -40,7 +44,7 @@ import urllib.parse
 import urllib.request
 from datetime import datetime, timezone
 
-VERSION = "0.5.0"
+VERSION = "0.6.0"
 ID_PLUGIN = "Bobine"
 DOSSIER = os.path.dirname(os.path.abspath(__file__))
 FICHIER_PROPOSITIONS = os.path.join(DOSSIER, "propositions.json")
@@ -275,7 +279,7 @@ REQ_VERSION = "query { version { version } }"
 REQ_REGLAGES = "query R($p: [ID!]) { configuration { plugins(include: $p) } }"
 REQ_SCENES = (
     "query Scenes($p: Int!, $n: Int!) { findScenes(filter: {page: $p, per_page: $n, sort: \"id\", direction: ASC})"
-    " { count scenes { id title date studio { id name } urls files { path duration }"
+    " { count scenes { id title date studio { id name parent_studio { id name } } urls files { path duration }"
     " groups { group { id name } scene_index } performers { name } } } }"
 )
 REQ_GROUPES = "query { findGroups(filter: {per_page: -1}) { groups { id name studio { id } } } }"
@@ -365,6 +369,14 @@ def marquer_doublons(liste: list[dict]) -> None:
         vus.setdefault(cle, sc)
 
 
+def numeros(paquet: dict) -> set[int] | None:
+    """Numéros de partie d'un paquet ; None si une scène n'a pas de numéro (réunion automatique impossible)."""
+    nums = [sc["numero"] for sc in paquet["scenes"].values()]
+    if not nums or any(n is None for n in nums):
+        return None
+    return set(nums) if len(set(nums)) == len(nums) else None
+
+
 def calculer(scenes: list[dict], groupes: list[dict], titres_iafd: dict[str, str],
              gevi: dict[str, dict] | None = None) -> list[dict]:
     """Propositions à partir des scènes, des groupes existants, des titres IAFD déjà lus (id de scène → titre) et des
@@ -379,7 +391,8 @@ def calculer(scenes: list[dict], groupes: list[dict], titres_iafd: dict[str, str
     def paquet(studio: dict, titre: str) -> dict:
         cle = (str(studio["id"]), normaliser(titre))
         return paquets.setdefault(cle, {"titre": titre.strip(), "studio": {"id": str(studio["id"]),
-                                         "name": studio.get("name") or ""}, "scenes": {}, "indices": set()})
+                                         "name": studio.get("name") or ""}, "scenes": {}, "indices": set(),
+                                         "reseau": str((studio.get("parent_studio") or {}).get("id") or "")})
 
     for s in scenes:
         if est_film_entier(s) or not s.get("studio"):
@@ -429,6 +442,35 @@ def calculer(scenes: list[dict], groupes: list[dict], titres_iafd: dict[str, str
         garde["indices"].add("studios_reunis")
         if cles[0][0] != str(garde["studio"]["id"]):
             paquets[(str(garde["studio"]["id"]), titre)] = paquets.pop(cles[0])
+
+    # Même titre chez deux studios du même réseau (même studio parent dans Stash), numéros de partie sans
+    # chevauchement : un seul film (choix du 06/12/2026), au studio qui a le plus de scènes ; reste sûr.
+    par_titre = {}
+    for cle in paquets:
+        par_titre.setdefault(cle[1], []).append(cle)
+    for titre, cles in par_titre.items():
+        if len(cles) < 2:
+            continue
+        par_reseau: dict[str, list[tuple[str, str]]] = {}
+        for c in cles:
+            if paquets[c]["reseau"]:
+                par_reseau.setdefault(paquets[c]["reseau"], []).append(c)
+        for groupe_cles in par_reseau.values():
+            if len(groupe_cles) < 2:
+                continue
+            groupe_cles.sort(key=lambda c: (-len(paquets[c]["scenes"]), paquets[c]["studio"]["name"]))
+            garde = paquets[groupe_cles[0]]
+            pris = numeros(garde)
+            if pris is None:
+                continue
+            for c in groupe_cles[1:]:
+                autres = numeros(paquets[c])
+                if autres is None or autres & pris:
+                    continue
+                autre = paquets.pop(c)
+                garde["scenes"].update(autre["scenes"])
+                garde["indices"] |= autre["indices"] | {"studios_reunis", "meme_reseau"}
+                pris |= autres
 
     index_groupes = {}
     for g in groupes:
@@ -777,6 +819,7 @@ def tache_calculer(stash: Connexion, cache: Cache | None = None) -> dict:
             "gevi_acteurs": sum(1 for p in propositions if "gevi_acteurs" in p["indices"]),
             "film_entier": sum(1 for p in propositions if "film_entier" in p["indices"]),
             "studios_reunis": sum(1 for p in propositions if "studios_reunis" in p["indices"]),
+            "meme_reseau": sum(1 for p in propositions if "meme_reseau" in p["indices"]),
             "iafd_scenes_lues": len(a_lire),
             "iafd_appels": etat_iafd["appels"],
         },
@@ -800,7 +843,7 @@ def ecrire_resume(resume: dict, propositions: list[dict]) -> None:
     journal("i", f"Bobine : par indice — Part N {pi['part']}, Scene N {pi['scene']}, GEVI {pi['gevi']} "
                  f"(acteurs {pi['gevi_acteurs']}), IAFD {pi['iafd']} "
                  f"({pi['iafd_scenes_lues']} fiches, {pi['iafd_appels']} appels), film entier {pi['film_entier']}, "
-                 f"studios réunis {pi['studios_reunis']}")
+                 f"studios réunis {pi['studios_reunis']} (même réseau {pi.get('meme_reseau', 0)})")
     g = resume["gevi"]
     r = g["recherche"]
     journal("i", f"Bobine : GEVI — {g['episodes']} épisodes, {g['avec_film']} avec leur film ({g['pages_lues']} pages "
@@ -876,7 +919,12 @@ def lire_creations() -> list[dict]:
 
 def cles_creees(creations: list[dict]) -> set[str]:
     """Propositions déjà créées ou complétées par Bobine (et pas annulées) depuis le dernier calcul."""
-    return {c["cle"] for c in creations if c.get("cle") and not c.get("annulee")}
+    faites = set()
+    for c in creations:
+        if c.get("cle") and not c.get("annulee"):
+            faites.add(c["cle"])
+            faites.update(c.get("cles_reunies") or [])
+    return faites
 
 
 def choisir_proposition(propositions: list[dict], titre: str) -> dict:
@@ -898,6 +946,36 @@ def proposition_par_cle(propositions: list[dict], cle: str) -> dict:
     if not p:
         raise Refus("cette proposition n'est plus dans le dernier calcul : recharger la page (ou recalculer)")
     return p
+
+
+def reunir(propositions: list[dict], p: dict, avec) -> dict:
+    """Réunion à la main (page) : la proposition `p` et celles des clés `avec` (même titre, autres studios) forment un
+    seul film, au studio qui a le plus de scènes. Les scènes gardent leur position ; doublons rendus possibles."""
+    if isinstance(avec, str):
+        try:
+            avec = json.loads(avec) if avec.strip().startswith("[") else [avec]
+        except ValueError:
+            raise Refus("réunion illisible") from None
+    avec = [str(c) for c in avec or [] if str(c) != p["cle"]]
+    if not avec:
+        return p
+    autres = [proposition_par_cle(propositions, c) for c in avec]
+    titre = p["cle"].split("|", 1)[-1]
+    if any(a["cle"].split("|", 1)[-1] != titre for a in autres):
+        raise Refus("on ne réunit que des propositions du même titre")
+    toutes = sorted([p] + autres, key=lambda x: -len(x["scenes"]))
+    garde = toutes[0]
+    scenes, vues = [], set()
+    for x in toutes:
+        for sc in x["scenes"]:
+            if sc["id"] not in vues:
+                scenes.append(dict(sc))
+                vues.add(sc["id"])
+    scenes.sort(key=lambda sc: (sc["position"], sc["id"]))
+    return {**garde, "scenes": scenes, "cles_reunies": [x["cle"] for x in toutes if x is not garde],
+            "indices": sorted(set().union(*[set(x["indices"]) for x in toutes]) | {"studios_reunis"}),
+            "film_entier": next((x["film_entier"] for x in toutes if x.get("film_entier")), None),
+            "adresse_iafd": next((x["adresse_iafd"] for x in toutes if x.get("adresse_iafd")), None)}
 
 
 def choisir_scenes(p: dict, choix=None) -> list[dict]:
@@ -1009,6 +1087,8 @@ def creer_proposition(stash: Connexion, p: dict, scenes: list[dict], origine: st
         message = f"groupe « {entree['nom']} » ({groupe['id']}) créé : {len(ajoutees)} scènes"
 
     creations = lire_creations()
+    if p.get("cles_reunies"):
+        entree["cles_reunies"] = p["cles_reunies"]
     entree.update({"cle": p["cle"], "studio": p["studio"].get("name") or "", "origine": origine,
                    "date": maintenant(), "numero": max([c["numero"] for c in creations] + [0]) + 1})
     creations.append(entree)
@@ -1026,6 +1106,8 @@ def tache_creer(stash: Connexion, reglages: dict, args: dict | None = None) -> d
         p = proposition_par_cle(donnees["propositions"], str(args["cle"]))
     else:
         p = choisir_proposition(donnees["propositions"], str(reglages.get("essai") or ""))
+    if args.get("avec"):
+        p = reunir(donnees["propositions"], p, args["avec"])
     scenes = choisir_scenes(p, args.get("scenes"))
     if not stash.ecritures_autorisees:
         raise Refus("« Autoriser les écritures » n'est pas coché dans les réglages de Bobine")
@@ -1041,8 +1123,15 @@ def tache_creer_lot(stash: Connexion, reglages: dict, args: dict) -> dict:
         raise Refus("studio manquant")
     donnees = lire_calcul()
     refus, faites = lire_refus(), cles_creees(lire_creations())
+    sauf = args.get("sauf") or []
+    if isinstance(sauf, str):
+        try:
+            sauf = json.loads(sauf)
+        except ValueError:
+            sauf = []
+    sauf = {str(c) for c in sauf}                     # propositions réunies à la main sur la page, pas encore créées
     lot = [p for p in donnees["propositions"] if str(p["studio"]["id"]) == studio and p["sure"]
-           and p["cle"] not in refus and p["cle"] not in faites]
+           and p["cle"] not in refus and p["cle"] not in faites and p["cle"] not in sauf]
     if not lot:
         raise Refus("aucune proposition sûre à créer pour ce studio")
     if not stash.ecritures_autorisees:

@@ -786,3 +786,53 @@ def test_interface_declaree_dans_le_yml():
     assert "bobine.js" in yml and "bobine.css" in yml
     assert (CHEMIN.parent / "bobine.js").exists() and (CHEMIN.parent / "bobine.css").exists()
     assert f"version: {bobine.VERSION}" in yml
+
+
+# --- studios du même réseau (0.6.0) ------------------------------------------------------------------------------
+
+RESEAU = {"id": "9", "name": "Réseau"}
+SITE_1 = {"id": "11", "name": "Site Un", "parent_studio": RESEAU}
+SITE_2 = {"id": "12", "name": "Site Deux", "parent_studio": RESEAU}
+SITE_3 = {"id": "13", "name": "Site Trois"}
+
+
+def test_meme_reseau_numeros_complementaires_reunis():
+    sc = [scene(i, f"Secret Part {i}", SITE_1) for i in (1, 2, 3, 5, 6, 7)] + \
+         [scene(i, f"Secret Part {i}", SITE_2) for i in (4, 8)]
+    props = bobine.calculer(sc, [], {})
+    assert len(props) == 1
+    p = props[0]
+    assert p["studio"]["id"] == "11" and p["sure"]
+    assert {"studios_reunis", "meme_reseau"} <= set(p["indices"])
+    assert [s["position"] for s in p["scenes"]] == [1, 2, 3, 4, 5, 6, 7, 8]
+
+
+def test_meme_reseau_numeros_en_double_pas_reunis():
+    sc = [scene(1, "Secret Part 1", SITE_1), scene(2, "Secret Part 2", SITE_1),
+          scene(3, "Secret Part 2", SITE_2), scene(4, "Secret Part 3", SITE_2)]
+    assert len(bobine.calculer(sc, [], {})) == 2
+
+
+def test_autre_reseau_pas_reunis():
+    sc = [scene(1, "Secret Part 1", SITE_1), scene(2, "Secret Part 2", SITE_1),
+          scene(3, "Secret Part 3", SITE_3), scene(4, "Secret Part 4", SITE_3)]
+    assert len(bobine.calculer(sc, [], {})) == 2
+
+
+def test_reunion_a_la_main(isole):
+    sc = [scene(1, "Secret Part 1", SITE_1), scene(2, "Secret Part 2", SITE_1), scene(3, "Secret Part 5", SITE_1),
+          scene(4, "Secret Part 3", SITE_3), scene(5, "Secret Part 4", SITE_3)]
+    stash = preparer(isole, sc, reglages={"ecritures": True})
+    r = bobine.tache_creer(stash, {"ecritures": True}, {"cle": "13|secret", "avec": '["11|secret"]'})
+    assert sorted(r["scenes_ajoutees"]) == ["1", "2", "3", "4", "5"]
+    assert stash.groupes[r["groupe_id"]]["studio"]["id"] == "11"         # le studio qui a le plus de scènes
+    assert r["cles_reunies"] == ["13|secret"]
+    assert bobine.tache_lire(stash)["propositions"] == []              # les deux disparaissent de la page
+    with pytest.raises(bobine.Refus, match="même titre"):
+        bobine.reunir(bobine.lire_calcul()["propositions"], {"cle": "1|x", "scenes": []}, ["11|secret"])
+
+
+def test_lot_sauf_les_reunions_de_la_page(isole):
+    stash = deux_films(isole)
+    with pytest.raises(bobine.Refus, match="aucune proposition sûre"):
+        bobine.tache_creer_lot(stash, {"ecritures": True}, {"studio": "1", "sauf": '["1|voyage", "1|autre"]'})

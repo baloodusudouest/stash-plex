@@ -12,6 +12,7 @@
 - 0.4.1 mesurée en vrai : 708 films (597 sûrs), 607/851 films entiers trouvés sur GEVI.
 - 0.5.0 = **étape 3** : page « Regroupements » (`/plugin/bobine`, `bobine.js`, `bobine.css`), opérations `lire`, `creer` (scènes et positions choisies), `creer_lot`, `refuser`, `ne_plus_refuser`, `annuler` (numéro) ; refus dans `refus.json`. **Essayée en vrai le 06/12** (page, création avec choix, annulation, refus, lot d'un studio, état sans écritures : OK).
 - Reste à relever : nombre d'appels reçus par stash-plex pendant un lot (hook PlexSync).
+- 0.6.0 : réunion automatique des studios du même réseau (studio parent, numéros sans chevauchement) et réunion à la main sur la page (« Réunir avec… »). **Jamais lancée sur le vrai Stash** ; si les deux sites n'ont pas de studio parent dans Stash, seule la réunion à la main s'applique.
 - Pas encore fait : collections Plex depuis les groupes (en pause, choix de Julien).
 - Le module « Part N » de `bobine.py` est une copie de `app/fiche.py` : un test vérifie qu'ils donnent les mêmes résultats ; modifier les deux ensemble.
 - `propositions.json`, `cache.json`, `creations.json` et `refus.json` vivent dans le dossier du plugin : une mise à jour par la source pourrait les effacer (jamais vérifié) ; sans `creations.json`, l'annulation n'est plus possible (la sauvegarde de Stash reste).

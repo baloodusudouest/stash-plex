@@ -1,5 +1,11 @@
 # Changements
 
+## Plugin Bobine 0.6.0 — 06/12/2026
+- Page 0.5.0 essayée en vrai le 06/12 (création, annulation, refus, lot, sans écritures : OK). Vu par Julien : un même film coupé entre deux sites d'un même réseau (parties 1, 2, 3, 5, 6, 7 chez l'un, 4 et 8 chez l'autre) donnait deux propositions.
+- **Réunion automatique** (choix de Julien) : même titre chez des studios qui ont le **même studio parent** dans Stash, et **aucun numéro de partie en double** → une seule proposition, au studio qui a le plus de scènes ; elle reste sûre ; pastilles « studios réunis » et « même réseau ». Les scènes sont lues avec le studio parent de leur studio.
+- **Réunion à la main** sur la page : bouton « Réunir avec <studio> (N) » sur une carte quand un autre studio a une proposition du même titre ; la carte réunie montre toutes les scènes et le studio du groupe, « Séparer » pour revenir ; l'opération `creer` reçoit `avec` (clés réunies) ; les deux propositions disparaissent une fois créées ; les propositions réunies à la main restent hors des lots (`sauf`).
+- Tests : 5 de plus.
+
 ## Plugin Bobine 0.5.0 — 05/12/2026 (étape 3 : page « Regroupements »)
 - Mesure 0.4.1 en vrai : 708 films (597 sûrs), 607 films entiers sur 851 trouvés sur GEVI, 129 scènes retrouvées par les acteurs (74 films), 215 scènes au titre sans rapport rangées ; création et annulation d'un film d'essai déjà vérifiées en 0.2.0.
 - **Page « Regroupements »** dans Stash (`/plugin/bobine`, bouton bobine dans la barre du haut ; `bobine.js` et `bobine.css`, React de Stash sans outil de construction) :
