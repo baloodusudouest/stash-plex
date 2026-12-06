@@ -1,5 +1,9 @@
 # Changements
 
+## Plugin Bobine 1.1.1 — 06/12/2026
+- Demande de Julien : « Lier… » commence la recherche avec le nom GEVI **sans** « Part N », « Scene N », « Episode N », « Pt. », « Chapter »… ni ce qui suit (ex. « Titre: Episode 1 » → « Titre ») ; le nom reste entier s'il n'est fait que de ça (« Scene 4 »).
+- Test JavaScript lancé par la CI (`tests/js/texte_recherche.test.js`).
+
 ## Plugin Bobine 1.1.0 — 06/12/2026
 - Demande de Julien : pouvoir lier une scène considérée comme absente à une scène qui est dans Stash mais n'a pas été reconnue.
 - Onglet « Incomplets » : bouton **« Lier… »** sur chaque scène manquante → recherche dans Stash (champ prérempli avec le nom GEVI, 24 résultats avec vignette, durée, date, studio, groupes ; une scène déjà dans le groupe est grisée) → **« Lier »** après confirmation.

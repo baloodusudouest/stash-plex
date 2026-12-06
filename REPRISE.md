@@ -15,6 +15,7 @@
 - Bobine 1.0.0 : fiche des groupes (réalisateur, résumé GEVI sinon IAFD, adresses, tags des scènes, pochettes ; champs vides seulement) à la création, en complétant, et par le bouton « Compléter les fiches des groupes ». Jamais lancée en vrai.
 - Bobine 0.9.0 : pochettes GEVI puis IAFD à la création ; bouton « Ajouter les pochettes manquantes » (groupes existants, jamais remplacées). Jamais lancée en vrai (téléchargement des images GEVI non vérifié).
 - Bobine 0.8.2 : film entier GEVI, scène confirmée par son nom (page d'épisode) avant le rapprochement par acteurs. Jamais lancée en vrai.
+- Bobine 1.1.1 : recherche « Lier… » sans Part / Scene / Episode N. Jamais lancée en vrai.
 - Bobine 1.1.0 : « Lier… » dans « Incomplets » (scène manquante ↔ scène de Stash non reconnue : groupe, adresse GEVI, date si vide). Jamais lancée en vrai.
 - stash-plex 0.12.0 : ordre des collections (performers, tags favoris, studios, sites, films) sur la fiche et dans l'onglet Collections (titre de tri caché, aussi pour les collections existantes). Jamais essayé sur la vraie installation.
 - stash-plex 0.11.0 : calcul de nuit de Bobine (`STASH_PLEX_BOBINE_HEURE`, défaut 03:00) lancé par stash-plex dans Stash ; état dans `/status` (`bobine_nuit`). Jamais essayé sur la vraie installation (premier passage : la nuit qui suit le redémarrage du conteneur).

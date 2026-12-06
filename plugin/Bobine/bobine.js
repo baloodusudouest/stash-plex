@@ -1,4 +1,4 @@
-// Bobine 1.1.0 — page « Regroupements » dans Stash (/plugin/bobine).
+// Bobine 1.1.1 — page « Regroupements » dans Stash (/plugin/bobine).
 // Sans JSX ni outil de construction : React de Stash par PluginApi.React.createElement.
 // Toutes les écritures passent par le script Python (runPluginOperation / runPluginTask) et ses garde-fous :
 // réglage « Autoriser les écritures », sauvegarde de la base avant la première écriture, journal des créations.
@@ -324,9 +324,25 @@
   const REQ_RECHERCHE = "query R($q: String) { findScenes(filter: {q: $q, per_page: 24, sort: \"title\", direction: ASC})"
     + " { scenes { id title date studio { name } files { duration } groups { group { id name } } } } }";
 
+  // Texte de départ de la recherche (demande de Julien, 06/12/2026) : le nom GEVI sans « Part N », « Scene N »,
+  // « Episode N »… (mêmes mots que bobine.py), sauf si le nom n'est fait que de ça.
+  const MOTIF_PARTIE_JS = /^(.+?)[\s:,\-–—(]*\b(?:part|pt\.?|partie|chapter|chapitre|episode|ep\.?)\s*(?:\d+|[IVX]+)\b\)?.*$/i;
+  const MOTIF_SCENE_JS = /^(.+?)[\s:,\-–—(]*\b(?:scene|scène|sc\.?)\s*\d+(?:-\d+)?\b.*$/i;
+
+  function texteDeRecherche(nom) {
+    const brut = String(nom || "").trim();
+    let base = brut;
+    for (const motif of [MOTIF_PARTIE_JS, MOTIF_SCENE_JS]) {
+      const m = base.match(motif);
+      if (m) base = m[1];
+    }
+    base = base.replace(/[\s:,\-–—(]+$/, "").trim();
+    return base.length >= 2 ? base : brut;
+  }
+
   function Lier(props) {
     const { groupe, manquante, ecritures, onLier, onFermer } = props;
-    const [texte, setTexte] = useState(manquante.nom || "");
+    const [texte, setTexte] = useState(texteDeRecherche(manquante.nom));
     const [resultats, setResultats] = useState(null);
     const [erreur, setErreur] = useState("");
     const [envoi, setEnvoi] = useState(false);
@@ -815,6 +831,8 @@
 
   // ---------------------------------------------------------------------------------------------------------
   // Route et bouton dans la barre de Stash
+
+  window.__bobine = { texteDeRecherche };                // pour les tests
 
   PluginApi.register.route(ROUTE, Page);
 
