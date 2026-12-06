@@ -867,3 +867,37 @@ def test_lien_gevi_par_adresse_video_de_la_scene():
 
 def test_sans_gevi_pas_de_lien():
     assert bobine.calculer([scene(1, "Voyage Part 1"), scene(2, "Voyage Part 2")], [], {})[0]["adresse_gevi"] is None
+
+
+# --- après un recalcul (0.7.1) ------------------------------------------------------------------------------------
+
+def test_film_cree_revient_en_completer_si_scene_ajoutee(isole):
+    sc = [scene(1, "Voyage Part 1"), scene(2, "Voyage Part 2")]
+    stash = preparer(isole, sc, reglages={"ecritures": True})
+    r = bobine.tache_creer(stash, {"ecritures": True}, {"cle": "1|voyage"})
+    assert bobine.tache_lire(stash)["propositions"] == []
+    bobine.tache_calculer(stash, bobine.Cache())                    # rien de neuf : toujours rien à proposer
+    assert bobine.tache_lire(stash)["propositions"] == []
+    stash.scenes["3"] = scene(3, "Voyage Part 3")                     # une scène arrive
+    bobine.tache_calculer(stash, bobine.Cache())
+    props = bobine.tache_lire(stash)["propositions"]
+    assert len(props) == 1 and props[0]["mode"] == "completer"
+    assert props[0]["groupe_existant"]["id"] == r["groupe_id"] and [s["id"] for s in props[0]["scenes"]] == ["3"]
+    r2 = bobine.tache_creer(stash, {"ecritures": True}, {"cle": "1|voyage"})
+    assert r2["cree"] is False and r2["scenes_ajoutees"] == ["3"]
+
+
+def test_reunion_a_la_main_pas_reproposee_apres_recalcul(isole):
+    sc = [scene(1, "Secret Part 1", SITE_1), scene(2, "Secret Part 2", SITE_1), scene(3, "Secret Part 5", SITE_1),
+          scene(4, "Secret Part 3", SITE_3), scene(5, "Secret Part 4", SITE_3)]
+    stash = preparer(isole, sc, reglages={"ecritures": True})
+    r = bobine.tache_creer(stash, {"ecritures": True}, {"cle": "13|secret", "avec": '["11|secret"]'})
+    bobine.tache_calculer(stash, bobine.Cache())
+    assert bobine.tache_lire(stash)["propositions"] == []
+    stash.scenes["6"] = scene(6, "Secret Part 6", SITE_3)            # nouvelle scène chez l'autre studio
+    bobine.tache_calculer(stash, bobine.Cache())
+    props = bobine.tache_lire(stash)["propositions"]
+    assert [(p["mode"], p["groupe_existant"]["id"]) for p in props] == [("completer", r["groupe_id"])]
+    r2 = bobine.tache_creer(stash, {"ecritures": True}, {"cle": props[0]["cle"]})
+    assert r2["groupe_id"] == r["groupe_id"] and r2["scenes_ajoutees"] == ["6"]
+    assert sum("groupCreate" in t for t, _ in stash.ecritures) == 1

@@ -1,5 +1,13 @@
 # Changements
 
+## Plugin Bobine 0.7.1 — 06/12/2026
+- Question de Julien : un film déjà créé revient-il après un recalcul, par exemple quand une scène s'ajoute ? Deux trous trouvés et corrigés :
+  - la page cachait **pour toujours** toute proposition dont la clé était dans `creations.json` : une scène arrivée après la création n'était donc jamais proposée. Désormais une création ne cache sa proposition que pour le calcul sur lequel elle a été faite (champ `calcul`) ; après un recalcul, le film revient en **« Compléter »** avec seulement les scènes nouvelles ;
+  - un groupe réuni à la main (au studio de l'autre site) n'était pas reconnu au recalcul : l'autre studio était reproposé en « nouveau groupe » et aurait créé un second groupe. Le calcul retrouve maintenant le groupe du même titre qui contient déjà une des scènes, quel que soit son studio, et le complète.
+- Rien ne change pour un film complet : il n'est pas reproposé.
+- La date du calcul est maintenant précise à la microseconde.
+- Tests : 2 de plus.
+
 ## Plugin Bobine 0.7.0 — 06/12/2026
 - Demande de Julien : un raccourci vers la fiche GEVI du film.
 - Page : bouton **GEVI ↗** à côté du titre de chaque proposition (fiche du film, nouvel onglet) et pastille **GEVI ↗** sur chaque scène qui a une adresse GEVI (sa page d'épisode).

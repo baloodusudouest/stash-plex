@@ -1,5 +1,9 @@
 """Bobine : propose de ranger en Groupes de Stash les scènes d'un même film.
 
+Version 0.7.1 : après un recalcul, un film déjà créé revient en « Compléter » quand une scène nouvelle lui
+appartient (avant, la page le cachait pour toujours) ; un groupe réuni à la main (studio différent) est retrouvé par
+ses scènes et complété au lieu d'être recréé.
+
 Version 0.7.0 : lien de la fiche GEVI du film sur la proposition (`adresse_gevi`) et de la page GEVI de chaque scène
 (`gevi`) ; l'adresse GEVI du film est ajoutée aux adresses d'un groupe créé.
 
@@ -47,7 +51,7 @@ import urllib.parse
 import urllib.request
 from datetime import datetime, timezone
 
-VERSION = "0.7.0"
+VERSION = "0.7.1"
 ID_PLUGIN = "Bobine"
 DOSSIER = os.path.dirname(os.path.abspath(__file__))
 FICHIER_PROPOSITIONS = os.path.join(DOSSIER, "propositions.json")
@@ -516,6 +520,11 @@ def calculer(scenes: list[dict], groupes: list[dict], titres_iafd: dict[str, str
         video = max(videos, key=lambda v: (videos[v], v)) if videos else None
         # Groupe existant du même studio, ou sans studio (posé à la main) : on le complète.
         existant = index_groupes.get((studio_id, cle_titre)) or index_groupes.get(("", cle_titre))
+        if not existant:
+            # Groupe du même titre qui contient déjà une de ces scènes, quel que soit son studio (réunion à la main,
+            # groupe posé à la main) : on le complète au lieu d'en créer un second.
+            existant = next((g["group"] for sc in liste for g in par_id.get(sc["id"], {}).get("groups") or []
+                             if g.get("group") and normaliser(g["group"].get("name")) == cle_titre), None)
         mode = "nouveau"
         if existant:
             liste = [sc for sc in liste if existant["name"] not in sc["groupes"]]
@@ -826,7 +835,7 @@ def tache_calculer(stash: Connexion, cache: Cache | None = None) -> dict:
     resume = {
         "version_plugin": VERSION,
         "version_stash": version_stash,
-        "date": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+        "date": datetime.now(timezone.utc).isoformat(timespec="microseconds"),
         "duree_secondes": round(time.time() - debut, 1),
         "scenes_lues": len(scenes),
         "groupes_existants": len(groupes),
@@ -941,11 +950,15 @@ def lire_creations() -> list[dict]:
     return creations
 
 
-def cles_creees(creations: list[dict]) -> set[str]:
-    """Propositions déjà créées ou complétées par Bobine (et pas annulées) depuis le dernier calcul."""
+def cles_creees(creations: list[dict], depuis: str = "") -> set[str]:
+    """Propositions créées ou complétées par Bobine (et pas annulées) DEPUIS le dernier calcul (`depuis` = sa date) :
+    elles sont encore dans propositions.json mais déjà faites. Après un recalcul, une proposition de même clé est
+    nouvelle (scène ajoutée depuis : « Compléter ») et se montre de nouveau."""
     faites = set()
     for c in creations:
-        if c.get("cle") and not c.get("annulee"):
+        # « calcul » = date du calcul sur lequel la création a été faite (depuis 0.7.1) ; avant : date de création.
+        meme_calcul = c["calcul"] == depuis if "calcul" in c else str(c.get("date") or "") >= depuis
+        if c.get("cle") and not c.get("annulee") and meme_calcul:
             faites.add(c["cle"])
             faites.update(c.get("cles_reunies") or [])
     return faites
@@ -1067,11 +1080,12 @@ def creer_proposition(stash: Connexion, p: dict, scenes: list[dict], origine: st
     """Crée le groupe de la proposition (ou complète le groupe du même nom) avec ces scènes ; note la création."""
     # Anti-doublon : juste avant de créer, un groupe du même nom (même studio ou sans studio) existe-t-il ?
     existants = stash.requete(REQ_GROUPES_NOM, {"n": p["titre"]}).get("findGroups", {}).get("groups") or []
-    if p["mode"] == "completer" and p.get("groupe_existant"):
-        existants = existants or [{"id": p["groupe_existant"]["id"], "name": p["groupe_existant"]["name"],
-                                   "studio": {"id": p["studio"]["id"]}}]
     meme = [g for g in existants if normaliser(g["name"]) == normaliser(p["titre"])
             and str((g.get("studio") or {}).get("id") or "") in ("", str(p["studio"]["id"]))]
+    if p["mode"] == "completer" and p.get("groupe_existant"):
+        # Le groupe trouvé au calcul passe en premier (il peut être d'un autre studio : réunion à la main).
+        meme = [{"id": p["groupe_existant"]["id"], "name": p["groupe_existant"]["name"]}] + \
+               [g for g in meme if str(g["id"]) != str(p["groupe_existant"]["id"])]
 
     if meme:
         groupe = meme[0]
@@ -1116,7 +1130,8 @@ def creer_proposition(stash: Connexion, p: dict, scenes: list[dict], origine: st
     creations = lire_creations()
     if p.get("cles_reunies"):
         entree["cles_reunies"] = p["cles_reunies"]
-    entree.update({"cle": p["cle"], "studio": p["studio"].get("name") or "", "origine": origine,
+    calcul = ((lire_json(FICHIER_PROPOSITIONS, None) or {}).get("resume") or {}).get("date") or ""
+    entree.update({"cle": p["cle"], "studio": p["studio"].get("name") or "", "origine": origine, "calcul": calcul,
                    "date": maintenant(), "numero": max([c["numero"] for c in creations] + [0]) + 1})
     creations.append(entree)
     ecrire_json(FICHIER_CREATIONS, creations, indent=1)
@@ -1149,7 +1164,7 @@ def tache_creer_lot(stash: Connexion, reglages: dict, args: dict) -> dict:
     if not studio:
         raise Refus("studio manquant")
     donnees = lire_calcul()
-    refus, faites = lire_refus(), cles_creees(lire_creations())
+    refus, faites = lire_refus(), cles_creees(lire_creations(), (donnees.get("resume") or {}).get("date") or "")
     sauf = args.get("sauf") or []
     if isinstance(sauf, str):
         try:
@@ -1265,7 +1280,7 @@ def tache_lire(stash: Connexion) -> dict:
     donnees = lire_json(FICHIER_PROPOSITIONS, None) or {}
     propositions = donnees.get("propositions") or []
     refus, creations = lire_refus(), lire_creations()
-    faites = cles_creees(creations)
+    faites = cles_creees(creations, (donnees.get("resume") or {}).get("date") or "")
     cles = {p["cle"] for p in propositions}
     return {
         "version": VERSION,
