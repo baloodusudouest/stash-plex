@@ -447,6 +447,13 @@ class FauxStash(bobine.Connexion):
             for s in self.scenes.values():
                 s["groups"] = [g for g in s["groups"] if g["group"]["id"] != i["id"]]
             return {"groupDestroy": True}
+        if "groupUpdate" in texte:
+            g = self.groupes[i["id"]]
+            if i.get("front_image"):
+                g["front_image_path"] = "x?t=3"
+            if i.get("back_image"):
+                g["back_image_path"] = "y"
+            return {"groupUpdate": {"id": i["id"]}}
         raise AssertionError(texte)
 
     def image(self, chemin):
@@ -463,6 +470,7 @@ def isole(tmp_path, monkeypatch):
     def pas_de_reseau(url, delai=20):
         raise OSError("réseau coupé dans les tests")
     monkeypatch.setattr(bobine, "page_gevi", pas_de_reseau)
+    monkeypatch.setattr(bobine.urllib.request, "urlopen", lambda *a, **k: pas_de_reseau(""))
     monkeypatch.setattr(bobine, "FICHIER_EXEMPLE_GEVI", str(tmp_path / "ex.html"))
     monkeypatch.setattr(bobine, "FICHIER_EXEMPLE_RECHERCHE", str(tmp_path / "rech.txt"))
     return tmp_path
@@ -655,7 +663,7 @@ def test_mutations_seulement_dans_les_constantes_mut():
     texte = CHEMIN.read_text()
     for m in re.finditer(r"^(\w+)\s*=\s*[\"']\s*mutation", texte, re.M | re.I):
         assert m.group(1).startswith("MUT_")
-    assert len(re.findall(r"[\"']\s*mutation\s*[\w{(]", texte, re.I)) == 4
+    assert len(re.findall(r"[\"']\s*mutation\s*[\w{(]", texte, re.I)) == 5
 
 
 # --- page « Regroupements » (0.5.0) ---------------------------------------------------------------------------
@@ -1035,3 +1043,82 @@ def test_film_entier_scene_confirmee_par_son_nom(tmp_path, monkeypatch):
     # Un seul fichier : retrouvée par la scène, avec le film entier → sûre.
     seule = bobine.calculer([s for s in sc if s["id"] != "6"], [], {}, {k: v for k, v in corr.items() if k != "6"})
     assert seule[0]["sure"] is True
+
+
+# --- pochettes (0.9.0) --------------------------------------------------------------------------------------------
+
+PAGE_FILM_POCHETTES = """<title>Film Inventé: Gay Erotic Video Index</title>
+<img src='images/Covers/Icons/3/video700.jpg' alt class='pictureIcon' image='images/Covers/3/video700.jpg'subtitle="x" />
+<img src='images/Covers/Icons/3/video700b.jpg' alt class='pictureIcon' image='images/Covers/3/video700b.jpg'subtitle="" />"""
+
+
+def test_pochettes_film():
+    assert bobine.pochettes_film(PAGE_FILM_POCHETTES) == {
+        "avant": "https://gayeroticvideoindex.com/images/Covers/3/video700.jpg",
+        "arriere": "https://gayeroticvideoindex.com/images/Covers/3/video700b.jpg"}
+    assert bobine.pochettes_film("<html>rien</html>") == ""
+
+
+def test_pochettes_gevi_puis_iafd(isole):
+    octets = lambda url: (b"AV" if url.endswith("700.jpg") else b"AR", "image/jpeg")
+    lire = lambda url: PAGE_FILM_POCHETTES
+    i = bobine.pochettes("https://gayeroticvideoindex.com/video/700", {"front_image": "data:iafd", "back_image": "data:iafdb"},
+                        bobine.Cache(), lire, octets)
+    assert i == {"front_image": "data:image/jpeg;base64,QVY=", "back_image": "data:image/jpeg;base64,QVI="}
+    # Sans fiche GEVI : les images du scraper IAFD.
+    assert bobine.pochettes(None, {"front_image": "data:iafd"}) == {"front_image": "data:iafd"}
+    # Fiche GEVI sans arrière : l'arrière vient d'IAFD.
+    seul = lambda url: PAGE_FILM_POCHETTES.split("\n")[0] + PAGE_FILM_POCHETTES.split("\n")[1]
+    i = bobine.pochettes("https://gayeroticvideoindex.com/video/701", {"back_image": "data:iafdb"}, bobine.Cache(),
+                        lambda u: seul(u).replace("700", "701"), octets)
+    assert i["back_image"] == "data:iafdb" and i["front_image"].startswith("data:image/jpeg")
+
+
+def test_image_externe_refuse_ce_qui_n_est_pas_une_image():
+    assert bobine.image_externe("x", lambda u: (b"<html>", "text/html")) is None
+    assert bobine.image_externe("x", lambda u: (_ for _ in ()).throw(OSError("non"))) is None
+
+
+def test_creation_sans_film_entier_prend_la_pochette_gevi(isole, monkeypatch):
+    sc = [scene(1, "Voyage Part 1"), scene(2, "Voyage Part 2")]
+    stash = preparer(isole, sc, reglages={"ecritures": True})
+    donnees = bobine.lire_calcul()
+    donnees["propositions"][0]["adresse_gevi"] = "https://gayeroticvideoindex.com/video/700"
+    bobine.ecrire_json(bobine.FICHIER_PROPOSITIONS, donnees)
+    monkeypatch.setattr(bobine, "page_gevi", lambda url, *a, **k: PAGE_FILM_POCHETTES)
+    monkeypatch.setattr(bobine, "image_externe", lambda url, lire_octets=None: "data:image/jpeg;base64," + url[-9:])
+    bobine.tache_creer(stash, {"ecritures": True}, {"cle": "1|voyage"})
+    c = next(v["i"] for t, v in stash.ecritures if "groupCreate" in t)
+    assert c["front_image"].endswith("video700.jpg"[-9:]) and c["back_image"].endswith("ideo700b.jpg"[-9:])
+
+
+def test_groupes_sans_pochette():
+    sc = [groupe_scene(scene(1, "A", urls=["https://gayeroticvideoindex.com/episode/901"]), "50", "Film Inventé", 1)]
+    groupes = [{"id": "50", "name": "Film Inventé", "front_image_path": "http://s/group/50/frontimage?t=1&default=true"},
+               {"id": "51", "name": "Avec", "front_image_path": "http://s/group/51/frontimage?t=1",
+                "urls": ["https://gayeroticvideoindex.com/video/9"]},
+               {"id": "52", "name": "Sans source", "front_image_path": "x?default=true"}]
+    corr = {"1": {"video": "700", "numero": 1}}
+    assert bobine.groupes_sans_pochette(sc, groupes, corr) == [
+        {"id": "50", "name": "Film Inventé", "studio": "", "adresse_gevi": "https://gayeroticvideoindex.com/video/700",
+         "adresse_iafd": None}]
+
+
+def test_tache_pochettes(isole, monkeypatch):
+    stash = preparer(isole, [scene(1, "Voyage Part 1"), scene(2, "Voyage Part 2")], reglages={"ecritures": True})
+    stash.groupes["50"] = {"id": "50", "name": "Film Inventé", "front_image_path": "x?default=true", "back_image_path": None}
+    stash.groupes["51"] = {"id": "51", "name": "Déjà fait", "front_image_path": "x?t=2", "back_image_path": None}
+    donnees = bobine.lire_calcul()
+    donnees["sans_pochette"] = [
+        {"id": "50", "name": "Film Inventé", "adresse_gevi": "https://gayeroticvideoindex.com/video/700", "adresse_iafd": None},
+        {"id": "51", "name": "Déjà fait", "adresse_gevi": "https://gayeroticvideoindex.com/video/701", "adresse_iafd": None}]
+    bobine.ecrire_json(bobine.FICHIER_PROPOSITIONS, donnees)
+    monkeypatch.setattr(bobine, "page_gevi", lambda url, *a, **k: PAGE_FILM_POCHETTES)
+    monkeypatch.setattr(bobine, "image_externe", lambda url, lire_octets=None: "data:x")
+    with pytest.raises(bobine.Refus, match="Autoriser"):
+        bobine.tache_pochettes(stash, {})
+    r = bobine.tache_pochettes(stash, {"ecritures": True})
+    assert r["faits"] == ["Film Inventé"]                          # « Déjà fait » a déjà une pochette : intouché
+    maj = [v["i"] for t, v in stash.ecritures if "groupUpdate" in t]
+    assert maj == [{"id": "50", "front_image": "data:x", "back_image": "data:x"}]
+    assert bobine.tache_lire(stash)["sans_pochette"] == 1

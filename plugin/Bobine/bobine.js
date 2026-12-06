@@ -1,4 +1,4 @@
-// Bobine 0.8.1 — page « Regroupements » dans Stash (/plugin/bobine).
+// Bobine 0.9.0 — page « Regroupements » dans Stash (/plugin/bobine).
 // Sans JSX ni outil de construction : React de Stash par PluginApi.React.createElement.
 // Toutes les écritures passent par le script Python (runPluginOperation / runPluginTask) et ses garde-fous :
 // réglage « Autoriser les écritures », sauvegarde de la base avant la première écriture, journal des créations.
@@ -573,6 +573,16 @@
       }
     }
 
+    async function ajouterPochettes(n) {
+      if (!window.confirm(`Ajouter une pochette (GEVI, sinon IAFD) aux ${n} groupes qui n'en ont pas ? Aucune pochette existante n'est remplacée.`)) return;
+      try {
+        const id = await tache(null, { mode: "pochettes" }, "Bobine : pochettes manquantes");
+        setTravail({ id, libelle: "Pochettes", progression: 0 });
+      } catch (e) {
+        dire(e.message, "erreur");
+      }
+    }
+
     async function recalculer() {
       try {
         const id = await tache(TACHE_CALCUL);
@@ -607,7 +617,14 @@
               title: "Réglages › Plugins › Bobine" }, "écritures désactivées : cocher « Autoriser les écritures »"),
         h("button", { className: "btn btn-secondary btn-sm", disabled: !!travail, onClick: recalculer,
           title: "relit toutes les scènes (aucune écriture dans Stash)" },
-          travail && travail.libelle === "Calcul" ? `Calcul… ${Math.round((travail.progression || 0) * 100)} %` : "Recalculer")
+          travail && travail.libelle === "Calcul" ? `Calcul… ${Math.round((travail.progression || 0) * 100)} %` : "Recalculer"),
+        donnees && donnees.sans_pochette
+          ? h("button", { className: "btn btn-secondary btn-sm", disabled: !!travail || !ecritures,
+              title: ecritures ? "groupes sans image avant : pochette de la fiche GEVI, sinon jaquette IAFD (jamais remplacée)"
+                : "« Autoriser les écritures » n'est pas coché",
+              onClick: () => ajouterPochettes(donnees.sans_pochette) },
+              `Ajouter les pochettes manquantes (${donnees.sans_pochette})`)
+          : null
       ),
       travail
         ? h("div", { className: "bobine-travail" },

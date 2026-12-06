@@ -1,5 +1,12 @@
 # Changements
 
+## Plugin Bobine 0.9.0 — 06/12/2026
+- Demande de Julien : récupérer la pochette du film pour un groupe quand le film entier n'est pas dans Stash.
+- À la création d'un groupe (choix de Julien : GEVI, puis IAFD) : image avant = capture du film entier s'il est dans Stash, sinon **pochette avant de la fiche GEVI** (vu le 06/12/2026 : `image='images/Covers/<n>/video<N>.jpg'`), sinon jaquette avant du scraper IAFD de Stash ; image arrière = pochette arrière GEVI (`…<N>b.jpg`), sinon celle d'IAFD. Une pochette GEVI est téléchargée par le plugin (1 par seconde, 8 Mo au plus, seulement une image).
+- **Groupes existants sans pochette** (choix de Julien) : le calcul les repère (Stash marque `default=true` dans `front_image_path`) avec leur fiche GEVI (adresse du groupe ou de ses scènes) ou IAFD ; bouton **« Ajouter les pochettes manquantes (N) »** sur la page (tâche de fond `pochettes`) : revérifie chaque groupe juste avant, pose l'avant (et l'arrière s'il manque), **jamais une pochette remplacée** ; sauvegarde de la base avant.
+- Nouvelle mutation `groupUpdate` (images seulement), cinquième et dernière constante `MUT_…`.
+- Tests : 6 de plus.
+
 ## Plugin Bobine 0.8.2 — 06/12/2026
 - Vu par Julien : une scène dont le nom est exactement celui de son épisode GEVI était rattachée à un film entier « par les acteurs » (pastille « acteurs : à vérifier ») au lieu de l'être par la scène.
 - Film entier trouvé par la recherche GEVI : pour chaque scène de la fiche, les scènes du même studio qui partagent **au moins un acteur** sont d'abord confirmées par **leur nom** (page GEVI de l'épisode, lue seulement dans ce cas, cache 30 jours) et leur date ; trouvée ainsi, la scène compte comme retrouvée par la scène (indice « GEVI », **sûre** avec le film entier, sauf doublon). Deux fichiers du même nom : le second est marqué doublon possible.
