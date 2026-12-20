@@ -185,4 +185,4 @@ def test_titres_de_tri_des_collections_existantes(client, faux_plex):
     faux_plex.titres_tri["6002"] = "1 Performer: Untel"           # déjà bon : pas réécrit
     assert app.state.travaux.trier_existantes() == 2
     tris = sorted(a[2]["titleSort.value"] for a in faux_plex.ecritures() if "titleSort.value" in a[2])
-    assert tris == ["2 Tag Deux", "5 Film: Un Film"]               # « Ma collection à moi » : intouchée
+    assert tris == ["2 Tag Deux", "6 Film: Un Film"]               # « Ma collection à moi » : intouchée

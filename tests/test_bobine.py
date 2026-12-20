@@ -388,6 +388,7 @@ class FauxStash(bobine.Connexion):
         self.textes, self.ecritures = [], []
         self.ecritures_autorisees = False
         self.prochain = 100
+        self.tags = {}            # nom → id des tags créés (tags de Bobine)
 
     def requete(self, texte, variables=None):
         self.textes.append(texte)
@@ -397,6 +398,9 @@ class FauxStash(bobine.Connexion):
             return {"version": {"version": "v0.32.0"}}
         if "plugins(" in texte:
             return {"configuration": {"plugins": {"Bobine": self.reglages}}}
+        if "findTags" in texte:
+            n = v["n"]
+            return {"findTags": {"tags": [{"id": self.tags[n], "name": n}] if n in self.tags else []}}
         if "findScenes" in texte:
             tout = list(self.scenes.values())
             debut = (v["p"] - 1) * v["n"]
@@ -439,6 +443,10 @@ class FauxStash(bobine.Connexion):
         i = (variables or {}).get("i") or {}
         if "backupDatabase" in texte:
             return {"backupDatabase": "/sauvegardes/stash.sqlite"}
+        if "tagCreate" in texte:
+            self.prochain += 1
+            self.tags[i["name"]] = str(self.prochain)
+            return {"tagCreate": {"id": str(self.prochain), "name": i["name"]}}
         if "groupCreate" in texte:
             self.prochain += 1
             gid = str(self.prochain)
@@ -683,7 +691,7 @@ def test_mutations_seulement_dans_les_constantes_mut():
     texte = CHEMIN.read_text()
     for m in re.finditer(r"^(\w+)\s*=\s*[\"']\s*mutation", texte, re.M | re.I):
         assert m.group(1).startswith("MUT_")
-    assert len(re.findall(r"[\"']\s*mutation\s*[\w{(]", texte, re.I)) == 5
+    assert len(re.findall(r"[\"']\s*mutation\s*[\w{(]", texte, re.I)) == 6
 
 
 # --- page « Regroupements » (0.5.0) ---------------------------------------------------------------------------
@@ -1235,8 +1243,10 @@ def test_completer_un_groupe_remplit_sa_fiche(isole, monkeypatch):
     stash.scenes["4"]["tags"] = [{"id": "9"}]
     bobine.tache_calculer(stash, bobine.Cache())
     p = bobine.tache_lire(stash)["propositions"][0]
+    avant = len(stash.ecritures)
     bobine.tache_creer(stash, {"ecritures": True}, {"cle": p["cle"]})
-    maj = [v["i"] for t, v in stash.ecritures if "groupUpdate" in t]
+    maj = [v["i"] for t, v in stash.ecritures[avant:] if "groupUpdate" in t]
+    # la sorte avait été posée à la création (Scènes) puis retirée : jamais reposée (1.4.0)
     assert maj == [{"id": r["groupe_id"], "tag_ids": ["8", "9"]}]
 
 
@@ -1437,7 +1447,8 @@ def test_creer_une_collection_et_l_annuler(isole, monkeypatch):
     coll = stash.groupes[r["groupe_id"]]
     assert coll["name"] == "Saga Inventée (collection)" and coll["urls"] == ["https://www.themoviedb.org/collection/900"]
     assert [(x["group"]["id"], x["description"]) for x in coll["sub_groups"]] == [(seul["id"], "1"), ("70", "2")]
-    assert coll["studio"]["id"] == "2" and coll["tags"] == [{"id": "5"}]
+    assert coll["studio"]["id"] == "2" and coll["tags"] == [{"id": "5"}, {"id": stash.tags["Bobine : Collection"]}]
+    assert seul["tags"] == [{"id": stash.tags["Bobine : Film"]}]
     assert "backupDatabase" in stash.ecritures[0][0]
     # déjà créée : plus proposée ; anti-doublon si on insiste
     assert bobine.tache_lire(stash)["collections"] == []
@@ -1560,3 +1571,148 @@ def test_nom_de_collection_absent_sur_un_film():
     assert bobine.calculer_collections(films[::-1], sc, [])[0][0]["titre"] == "Saga Inventée (collection)"
     films[0]["collection"]["titre"] = ""
     assert bobine.calculer_collections(films, sc, [])[0][0]["titre"] == "Collection TMDB 900 (collection)"
+
+
+# --- Film / Scènes, tag Collection, TMDB (1.4.0) --------------------------------------------------------------
+
+def test_sorte_proposee():
+    assert bobine.sorte_de_proposition({"film_entier": {"id": "1"}}) == "film"
+    assert bobine.sorte_de_proposition({"adresse_gevi": "https://gayeroticvideoindex.com/video/1"}) == "film"
+    assert bobine.sorte_de_proposition({"film_entier": None}) == "scenes"
+    assert bobine.sorte_du_groupe({"urls": ["https://www.iafd.com/title.rme/id=x"]}, []) == "film"
+    assert bobine.sorte_du_groupe({"urls": []}, [entier(1, "Saga")]) == "film"
+    assert bobine.sorte_du_groupe({"urls": []}, [scene(1, "Saga Part 1")]) == "scenes"
+
+
+def test_sorte_posee_par_les_fiches_puis_jamais_remise(isole, monkeypatch):
+    monkeypatch.setattr(bobine, "page_gevi", sans_gevi)
+    sc = [groupe_scene(entier(1, "Saga"), "70", "Saga", 0), groupe_scene(scene(2, "Bouts Part 1"), "71", "Bouts", 1)]
+    groupes = [{"id": "70", "name": "Saga", "studio": STUDIO_B, "front_image_path": "x?t=1", "back_image_path": "y",
+                "director": "R", "synopsis": "S", "urls": [], "tags": []},
+               {"id": "71", "name": "Bouts", "studio": STUDIO_B, "front_image_path": "x?t=1", "back_image_path": "y",
+                "director": "R", "synopsis": "S", "urls": [], "tags": []}]
+    stash = preparer(isole, sc, groupes, reglages={"ecritures": True})
+    a_completer = {g["id"]: g.get("sorte") for g in bobine.lire_calcul()["a_completer"]}
+    assert a_completer == {"70": "film", "71": "scenes"}
+    bobine.tache_fiches(stash, {"ecritures": True})
+    assert stash.groupes["70"]["tags"] == [{"id": stash.tags["Bobine : Film"]}]
+    assert stash.groupes["71"]["tags"] == [{"id": stash.tags["Bobine : Scènes"]}]
+    stash.groupes["71"]["tags"] = []                        # Julien retire le tag
+    bobine.tache_calculer(stash, bobine.Cache())
+    assert bobine.lire_calcul()["a_completer"] == []        # jamais reproposé
+
+
+def test_basculer_film_et_scenes(isole):
+    stash = preparer(isole, [scene(1, "Voyage Part 1")], [{"id": "70", "name": "Voyage", "tags": [{"id": "5"}]}],
+                     reglages={"ecritures": True})
+    with pytest.raises(bobine.Refus, match="Autoriser"):
+        bobine.tache_basculer_sorte(stash, {}, {"groupe_id": "70"})
+    r = bobine.tache_basculer_sorte(stash, {"ecritures": True}, {"groupe_id": "70"})
+    assert r["sorte"] == "film" and stash.groupes["70"]["tags"] == [{"id": "5"}, {"id": stash.tags["Bobine : Film"]}]
+    r = bobine.tache_basculer_sorte(stash, {"ecritures": True}, {"groupe_id": "70"})
+    assert r["sorte"] == "scenes" and stash.groupes["70"]["tags"] == [{"id": "5"},
+                                                                      {"id": stash.tags["Bobine : Scènes"]}]
+    assert bobine.principal({"args": {"mode": "basculer_sorte", "groupe_id": "999"}}).get("error")
+
+
+def faux_tmdb(url, entetes):
+    assert "cle-tmdb-inventee" not in url and entetes["Authorization"] == "Bearer eyJinvente"
+    if "/collection/900" in url:
+        resume = "Une saga inventée." if "fr-FR" in url else "An invented saga."
+        return json.dumps({"id": 900, "name": "Saga Inventée", "overview": resume, "poster_path": "/affiche.jpg"})
+    if "/search/movie" in url:
+        return json.dumps({"results": [{"id": 31, "title": "Ailleurs 2", "release_date": "2011-03-01"}]})
+    if "/movie/31" in url:
+        return json.dumps({"id": 31, "belongs_to_collection": {"id": 900, "name": "Saga Inventée"}})
+    raise OSError("inconnu")
+
+
+def test_tmdb_cle_v3_jamais_dans_un_message():
+    def panne(url, entetes):
+        raise OSError(f"refusé : {url}")
+    with pytest.raises(bobine.Injoignable) as e:
+        bobine.tmdb_get("/collection/1", {}, "cle-tmdb-inventee", panne)
+    assert "cle-tmdb-inventee" not in str(e.value)
+
+
+def test_fiche_de_collection_tmdb_et_tag(isole, monkeypatch):
+    coll = {"id": "80", "name": "Saga Inventée (collection)", "urls": ["https://www.themoviedb.org/collection/900"],
+            "front_image_path": "x?default=true", "synopsis": "", "tags": [], "sub_groups": []}
+    monkeypatch.setattr(bobine, "page_gevi", sans_gevi)
+    monkeypatch.setattr(bobine, "lire_url", faux_tmdb)
+    monkeypatch.setattr(bobine, "PAUSE_EXTERNE", 0)
+    stash = preparer(isole, [scene(1, "Voyage Part 1")], [coll],
+                     reglages={"ecritures": True, "tmdb_cle": "eyJinvente"})
+    g = next(x for x in bobine.lire_calcul()["a_completer"] if x.get("collection"))
+    assert g["manques"] == ["tag", "avant", "resume"]
+    bobine.tache_fiches(stash, {"ecritures": True, "tmdb_cle": "eyJinvente"})
+    maj = next(v["i"] for t, v in stash.ecritures if "groupUpdate" in t and v["i"]["id"] == "80")
+    assert maj["synopsis"] == "Une saga inventée." and maj["front_image"] == "https://image.tmdb.org/t/p/w780/affiche.jpg"
+    assert maj["tag_ids"] == [stash.tags["Bobine : Collection"]]
+
+
+def test_collection_trouvee_par_titre_reste_a_verifier(monkeypatch):
+    monkeypatch.setattr(bobine, "PAUSE_EXTERNE", 0)
+    films = [bobine.film_whisparr(film_w(10, "Saga", 2001, chemin=chemin_film("Saga")))]
+    sc = [entier(1, "Saga"), entier(2, "Ailleurs 2")]
+    sc[1]["date"] = "2011-05-05"
+    stats, cache = {}, bobine.Cache("/dev/null")
+    cache.valeurs = {}
+    films = bobine.collections_par_titre(films, sc, "eyJinvente", cache, stats, faux_tmdb)
+    assert stats["tmdb_appels"] == 1 and films[-1]["par_titre"] and films[-1]["collection"]["tmdb"] == "900"
+    p = bobine.calculer_collections(films, sc, [])[0][0]
+    assert [m["titre"] for m in p["membres"]] == ["Saga", "Ailleurs 2"] and not p["sure"]
+    # deuxième calcul : le cache répond, aucun appel
+    bobine.collections_par_titre(films[:1], sc, "eyJinvente", cache, stats, faux_tmdb)
+    assert stats["tmdb_appels"] == 1
+
+
+def test_proposition_porte_sa_sorte_et_le_choix_de_la_page(isole):
+    stash = preparer(isole, [scene(1, "Voyage Part 1"), scene(2, "Voyage Part 2")], reglages={"ecritures": True})
+    p = bobine.tache_lire(stash)["propositions"][0]
+    assert p["sorte"] == "scenes"
+    r = bobine.tache_creer(stash, {"ecritures": True}, {"cle": p["cle"], "sorte": "film"})
+    assert {"id": stash.tags["Bobine : Film"]} in stash.groupes[r["groupe_id"]]["tags"]
+
+
+def test_sorte_non_notee_si_stash_tombe(isole):
+    stash = preparer(isole, [scene(1, "Voyage Part 1")], [{"id": "70", "name": "Voyage", "tags": []}],
+                     reglages={"ecritures": True})
+    stash.ecritures_autorisees = True
+    marques, memo = bobine.Marques(stash, {}), {}
+    ecrire = stash.ecrire
+
+    def panne(texte, variables=None):
+        if "groupUpdate" in texte:
+            raise bobine.Injoignable("délai dépassé")
+        return ecrire(texte, variables)
+    stash.ecrire = panne
+    with pytest.raises(bobine.Injoignable):
+        bobine.poser_sorte(stash, marques, "70", "film", memo)
+    assert memo == {}                                       # I6 : rien de noté, reproposé au calcul suivant
+
+
+def test_tag_collection_retire_jamais_remis(isole, monkeypatch):
+    coll = {"id": "80", "name": "Saga Inventée (collection)", "urls": ["https://www.themoviedb.org/collection/900"],
+            "front_image_path": "x?t=1", "synopsis": "S", "tags": [], "sub_groups": []}
+    monkeypatch.setattr(bobine, "page_gevi", sans_gevi)
+    stash = preparer(isole, [scene(1, "Voyage Part 1")], [coll], reglages={"ecritures": True})
+    assert any(g.get("collection") for g in bobine.lire_calcul()["a_completer"])
+    bobine.tache_fiches(stash, {"ecritures": True})
+    assert stash.groupes["80"]["tags"] == [{"id": stash.tags["Bobine : Collection"]}]
+    stash.groupes["80"]["tags"] = []                         # Julien retire le tag
+    bobine.tache_calculer(stash, bobine.Cache())
+    assert not any(g.get("collection") for g in bobine.lire_calcul()["a_completer"])
+
+
+def test_choix_de_la_page_applique_sur_un_groupe_deja_tague(isole):
+    sc = [scene(1, "Voyage Part 1"), scene(2, "Voyage Part 2")]
+    stash = preparer(isole, sc, reglages={"ecritures": True})
+    r = bobine.tache_creer(stash, {"ecritures": True}, {"cle": "1|voyage"})
+    g = stash.groupes[r["groupe_id"]]
+    assert {"id": stash.tags["Bobine : Scènes"]} in g["tags"]
+    stash.scenes["3"] = scene(3, "Voyage Part 3")
+    bobine.tache_calculer(stash, bobine.Cache())
+    p = bobine.tache_lire(stash)["propositions"][0]
+    bobine.tache_creer(stash, {"ecritures": True}, {"cle": p["cle"], "sorte": "film"})
+    assert {"id": stash.tags["Bobine : Film"]} in g["tags"] and {"id": stash.tags["Bobine : Scènes"]} not in g["tags"]

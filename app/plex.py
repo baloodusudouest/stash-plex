@@ -7,6 +7,7 @@ import threading
 import time
 
 import httpx
+from urllib.parse import quote
 
 from .config import IDENTIFIANT
 from .fiche import scene_de_cle
@@ -114,6 +115,36 @@ class Plex:
         r = self.client.put(f"{self.url}/library/sections/{e[1]}/all", params=params, headers=self._entetes())
         r.raise_for_status()
         self._noter(f"{len(noms)} collection(s) posée(s) sur la scène {scene_id}")
+        return True
+
+    def collections_element(self, scene_id: str) -> list[str]:
+        """Collections actuellement posées sur l'élément de la scène (vide si Plex ne répond pas)."""
+        e = self.element(scene_id, reconstruire=False)
+        if e is None:
+            return []
+        try:
+            meta = (self._get(f"/library/metadata/{e[0]}").get("Metadata") or [{}])[0]
+        except Exception:
+            return []
+        return [str(c.get("tag")) for c in meta.get("Collection") or [] if c.get("tag")]
+
+    def retirer_collections(self, scene_id: str, noms: list[str]) -> bool:
+        """Retire de l'élément des collections que stash-plex avait posées et qui ne sont plus voulues (une par
+        requête : un nom peut contenir une virgule)."""
+        e = self.element(scene_id, reconstruire=False)
+        if e is None or not noms:
+            return False
+        for nom in noms:
+            if self.lecture_seule:
+                self._noter(f"[lecture seule] collection « {nom} » non retirée de la scène {scene_id}")
+                continue
+            # Plex coupe la valeur aux virgules puis la décode : le nom est encodé une fois de plus (comme
+            # python-plexapi), sinon « Scènes: A, B » ne serait jamais retiré (I2 d'Ultron).
+            self.client.put(f"{self.url}/library/sections/{e[1]}/all",
+                            params={"type": 1, "id": e[0], "collection[].tag.tag-": quote(nom, safe=""),
+                                    "collection.locked": 1},
+                            headers=self._entetes()).raise_for_status()
+            self._noter(f"collection « {nom} » retirée de la scène {scene_id}")
         return True
 
     def affiches(self, scene_id: str) -> list[dict] | None:

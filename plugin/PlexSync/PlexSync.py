@@ -1,6 +1,7 @@
-"""PlexSync 2 : prévient stash-plex qu'une scène a changé. Bibliothèque standard seulement.
+"""PlexSync 2.1 : prévient stash-plex qu'une scène ou un groupe a changé. Bibliothèque standard seulement.
 
-Stash lance ce script à chaque Scene.Update.Post avec, sur l'entrée standard, un JSON
+Stash lance ce script à chaque Scene.Update.Post, Group.Create.Post et Group.Update.Post (2.1.0 : tag Film / Scènes,
+sous-groupes d'une collection de Bobine) avec, sur l'entrée standard, un JSON
 contenant la connexion au serveur et le contexte du hook. Le script ne modifie jamais Stash.
 """
 
@@ -41,8 +42,12 @@ def reglages(connexion: dict) -> dict:
     return ((donnees.get("data") or {}).get("configuration") or {}).get("plugins", {}).get(ID_PLUGIN) or {}
 
 
-def prevenir(adresse: str, jeton: str, scene_id: str) -> int:
-    req = urllib.request.Request(f"{adresse.rstrip('/')}/stash/scene/{int(scene_id)}/actualiser",
+HOOKS = {"Scene.Update.Post": "scene", "Group.Create.Post": "groupe", "Group.Update.Post": "groupe",
+         "Group.Destroy.Post": "groupe"}
+
+
+def prevenir(adresse: str, jeton: str, scene_id: str, genre: str = "scene") -> int:
+    req = urllib.request.Request(f"{adresse.rstrip('/')}/stash/{genre}/{int(scene_id)}/actualiser",
                                  data=b"", method="POST", headers={"X-Stash-Plex-Jeton": jeton})
     with urllib.request.urlopen(req, timeout=10) as r:
         return r.status
@@ -50,7 +55,8 @@ def prevenir(adresse: str, jeton: str, scene_id: str) -> int:
 
 def principal(entree: dict) -> int:
     contexte = (entree.get("args") or {}).get("hookContext") or {}
-    if contexte.get("type") != "Scene.Update.Post" or not contexte.get("id"):
+    genre = HOOKS.get(contexte.get("type") or "")
+    if not genre or not contexte.get("id"):
         journal("d", "PlexSync : rien à faire")
         return 0
     r = reglages(entree.get("server_connection") or {})
@@ -58,8 +64,12 @@ def principal(entree: dict) -> int:
         journal("w", "PlexSync : adresse ou jeton de stash-plex manquant (Réglages › Plugins)")
         return 0
     try:
-        statut = prevenir(r["adresse"], r["jeton"], str(contexte["id"]))
-        journal("i", f"PlexSync : scène {contexte['id']} signalée à stash-plex ({statut})")
+        if genre == "scene":
+            statut = prevenir(r["adresse"], r["jeton"], str(contexte["id"]))
+        else:
+            statut = prevenir(r["adresse"], r["jeton"], str(contexte["id"]), genre)
+        libelle = "scène" if genre == "scene" else "groupe"
+        journal("i", f"PlexSync : {libelle} {contexte['id']} signalé à stash-plex ({statut})")
     except urllib.error.HTTPError as e:
         journal("e", f"PlexSync : stash-plex a refusé ({e.code})")
     except (urllib.error.URLError, OSError) as e:

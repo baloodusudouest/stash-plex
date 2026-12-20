@@ -1,6 +1,6 @@
 name: Plex Sync (stash-plex)
-description: Prévient stash-plex quand une scène change ; stash-plex demande à Plex de relire sa fiche. N'écrit rien dans Stash.
-version: 2.0.0
+description: Prévient stash-plex quand une scène ou un groupe change ; stash-plex demande à Plex de relire les fiches. N'écrit rien dans Stash.
+version: 2.1.0
 url: https://github.com/baloodusudouest/stash-plex
 exec:
   - python3
@@ -20,3 +20,9 @@ hooks:
     description: Demande l'actualisation de la scène dans Plex.
     triggeredBy:
       - Scene.Update.Post
+  - name: Groupe modifié
+    description: "Tag Film / Scènes, sous-groupes d'une collection, nom : actualise dans Plex les scènes du groupe et de ses sous-groupes."
+    triggeredBy:
+      - Group.Create.Post
+      - Group.Update.Post
+      - Group.Destroy.Post

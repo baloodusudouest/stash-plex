@@ -159,6 +159,15 @@ def creer_app(reglages: Reglages | None = None, stash: Stash | None = None, plex
         travaux.actualiser(str(scene_id))
         return {"ok": True, "scene": scene_id, "dans": reglages.delai_regroupement}
 
+    @app.post("/stash/groupe/{groupe_id}/actualiser", status_code=202)
+    def actualiser_groupe(groupe_id: int, x_stash_plex_jeton: str | None = Header(default=None)):
+        """Groupe modifié dans Stash (tag Film / Scènes, sous-groupes d'une collection, nom) : ses scènes et celles de
+        ses sous-groupes sont actualisées dans Plex (I4 d'Ultron)."""
+        _verifier_jeton(x_stash_plex_jeton)
+        ids, existe = stash.scenes_du_groupe(str(groupe_id))
+        n = travaux.groupe_modifie(str(groupe_id), ids, existe)
+        return {"ok": True, "groupe": groupe_id, "scenes": n, "dans": reglages.delai_regroupement}
+
     @app.post("/stash/affiches/revoir", status_code=202)
     def revoir_affiches(x_stash_plex_jeton: str | None = Header(default=None)):
         """Après un changement de dessin : revoit toutes les affiches sans attendre Plex (une par seconde)."""

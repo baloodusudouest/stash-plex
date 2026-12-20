@@ -1,5 +1,45 @@
 # Changements
 
+## 0.13.0, plugin Bobine 1.4.0 et PlexSync 2.1.0 — 20/12/2026
+Demande de Julien : dans Plex, distinguer studios, sites, collections, films et regroupements de scènes (dossier et arbitrages : projet Claude `claude/bobine-collections-dossier.md`, `-conseil.md`).
+- **Bobine 1.4.0** :
+  - chaque groupe porte un tag « Bobine : Film » (les scènes forment un film : film entier ou fiche GEVI / IAFD) ou « Bobine : Scènes » (scènes regroupées). Il est choisi seul, modifiable sur la page : pastille Film / Scènes sur chaque proposition, bouton Film ⇄ Scènes dans « Créées par Bobine ». Il est posé à la création et, pour les groupes existants, par « Compléter les fiches des groupes » ;
+  - un tag retiré par Julien n'est jamais remis (mémoire `_sortes` dans `fiches.json`) ;
+  - le groupe Collection porte le tag « Bobine : Collection » (les tags Film / Scènes des films ne lui sont pas transmis). Les groupes « film seul » créés pour une collection portent Film ;
+  - réglage « Clé TMDB » (jeton v4 dans l'en-tête, ou clé v3 jamais montrée dans un message) :
+    - affiche et résumé de la collection (seulement s'ils sont vides), à la création et par « Compléter les fiches » ;
+    - collection des films entiers que Whisparr ne connaît pas, cherchée par titre et année (toujours « à vérifier ») : 100 recherches nouvelles au plus par calcul, absence gardée 30 jours ;
+  - réglages « Nom du tag Film / Scènes / Collection » ;
+  - les groupes complétés par « Compléter les fiches » sont suivis par identifiant (M2 d'Ultron).
+- **stash-plex 0.13.0** :
+  - collections Plex tirées des groupes de Stash :
+    - `Film: <groupe>` (tag Film) ;
+    - `Scènes: <groupe>` (tag Scènes, ou aucun tag Bobine) ; au moins 2 scènes ;
+    - `Collection: <collection>` sur le film entier de chaque groupe rangé dans un groupe Collection ;
+  - ordre de l'onglet Collections : performers, tags favoris, studios, sites, **collections, films, scènes** (titres de tri `5`, `6`, `7` ; les anciens « Film: » passent de `5` à `6` au prochain démarrage) ;
+  - ordre dans la collection : position des scènes dans le groupe, ou position des films dans la collection (Bobine) ;
+  - pochette : l'image avant du groupe dans Stash, jamais sur une collection déjà illustrée ;
+  - une collection à nos préfixes (`Film: `, `Scènes: `, `Collection: `) qui n'est plus voulue est retirée de la vidéo (anciens « Film: » des versions 0.4 à 0.8, groupe passé de Film à Scènes). Les autres collections ne sont jamais touchées ;
+  - `POST /stash/groupe/{id}/actualiser` (jeton) : actualise les scènes d'un groupe et de ses sous-groupes ;
+  - variables facultatives `STASH_PLEX_PREFIXE_COLLECTION`, `STASH_PLEX_PREFIXE_SCENES`, `STASH_PLEX_TAG_FILM`, `STASH_PLEX_TAG_SCENES`, `STASH_PLEX_TAG_COLLECTION`.
+- **PlexSync 2.1.0** : prévient aussi stash-plex quand un groupe est créé, modifié ou supprimé (`Group.Create.Post`, `Group.Update.Post`, `Group.Destroy.Post`) ; stash-plex repose alors les collections des scènes du groupe et de ses sous-groupes (d'avant et d'après), sans relecture complète par Plex.
+- Revue d'Ultron, corrigé avant livraison :
+  - **retrait** :
+    - seulement des collections à nos préfixes que stash-plex peut expliquer (nom d'un groupe de Stash, d'un groupe supprimé depuis le démarrage, ou ancien « Film: » tiré du titre) ; une collection faite à la main sous un autre nom n'est jamais touchée ;
+    - comparaison sans casse ni espaces ;
+    - noms à virgule encodés comme le fait python-plexapi ;
+  - **Collection** : un film présent seulement en parties entre par sa première partie ;
+  - **mémoires de Bobine** :
+    - mémoire de la sorte notée seulement après une écriture réussie, et fusionnée avec ce qui a été écrit entre-temps ;
+    - tag Collection retiré par Julien jamais remis ;
+    - pastille Film / Scènes de la page appliquée même sur un groupe déjà tagué ;
+  - **noms des tags** comparés de la même façon des deux côtés.
+- **Ordre de mise à jour conseillé** :
+  1. plugin Bobine 1.4.0 et PlexSync 2.1.0 ;
+  2. « Recalculer », puis « Compléter les fiches des groupes » : le nombre monte d'un coup, puisque tous les groupes reçoivent leur sorte une fois ;
+  3. ensuite seulement, l'image stash-plex 0.13.0 (sinon les collections naissent toutes en « Scènes: », puis basculent).
+- Tests : 18 de plus.
+
 ## Plugin Bobine 1.3.1 — 20/12/2026
 - Vu par Julien : une carte de collection nommée « (collection) », sans nom. Whisparr ne donne pas le titre de la collection pour certains films (3 sur 416), et Bobine prenait celui du dernier film lu. Le premier titre non vide est gardé ; sans aucun titre : « Collection TMDB <numéro> ».
 - Tests : 1 de plus.

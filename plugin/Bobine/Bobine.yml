@@ -1,6 +1,6 @@
 name: Bobine
 description: Propose de ranger en Groupes les scènes d'un même film et les films d'une même collection (Whisparr) (« Part N », « Scene N », GEVI, fiche IAFD), film entier en tête. Page « Regroupements » (bouton bobine dans la barre de Stash) pour créer, refuser ou annuler.
-version: 1.3.1
+version: 1.4.0
 url: https://github.com/baloodusudouest/stash-plex
 exec:
   - python3
@@ -23,6 +23,22 @@ settings:
   whisparr_cle:
     displayName: Clé d'API de Whisparr
     description: "Whisparr › Settings › General › API Key. Lue seulement par le script (en-tête X-Api-Key), jamais renvoyée à la page. Stash la garde en clair dans sa configuration."
+    type: STRING
+  tmdb_cle:
+    displayName: Clé TMDB
+    description: "Facultatif : affiche et résumé des collections, et collection des films entiers que Whisparr ne connaît pas (recherche par titre, toujours à vérifier). Jeton de lecture v4 (« eyJ… ») ou clé v3."
+    type: STRING
+  nom_tag_film:
+    displayName: Nom du tag Film
+    description: "Vide : « Bobine : Film ». Même nom que la variable STASH_PLEX_TAG_FILM de stash-plex. Ne pas renommer le tag dans Stash sans changer ce réglage."
+    type: STRING
+  nom_tag_scenes:
+    displayName: Nom du tag Scènes
+    description: "Vide : « Bobine : Scènes ». Même nom que STASH_PLEX_TAG_SCENES de stash-plex."
+    type: STRING
+  nom_tag_collection:
+    displayName: Nom du tag Collection
+    description: "Vide : « Bobine : Collection ». Même nom que STASH_PLEX_TAG_COLLECTION de stash-plex."
     type: STRING
   essai:
     displayName: Film à créer (essai)

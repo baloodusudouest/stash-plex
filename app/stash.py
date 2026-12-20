@@ -10,6 +10,14 @@ from dataclasses import dataclass, field
 import httpx
 
 
+MOTIF_FILM_ENTIER = re.compile(r"(^|[/\\])movies[/\\]", re.I)
+
+
+def normaliser(titre: str) -> str:
+    """Comme app.fiche.normaliser (gardé ici pour ne pas lier les deux modules)."""
+    return " ".join(re.sub(r"[^\w]+", " ", (titre or "").lower()).split())
+
+
 class StashInjoignable(Exception):
     """Stash ne répond pas ou répond une erreur : Plex doit recevoir une erreur, pas une fiche vide."""
 
@@ -22,7 +30,14 @@ CHAMPS_SCENE = """
   performers { id name image_path stash_ids { endpoint stash_id } }
   files { path basename }
   urls
+  groups { scene_index group { id name scene_count front_image_path tags { name }
+    containing_groups { description group { id name urls front_image_path tags { name } } } } }
 """
+REQ_NOMS_GROUPES = "query NomsGroupes { findGroups(filter: {per_page: -1}) { groups { name } } }"
+REQ_REPRESENTANT = ("query Representant($id: ID!) { findGroup(id: $id) { id scenes { id files { path }"
+                    " groups { scene_index group { id } } } } }")
+REQ_SCENES_DU_GROUPE = ("query ScenesDuGroupe($id: ID!) { findGroup(id: $id) { id scenes { id }"
+                        " sub_groups { group { scenes { id } } } } }")
 
 REQ_PAR_CHEMIN = (
     "query ScenesParChemin($f: SceneFilterType) {"
@@ -222,6 +237,46 @@ class Stash:
     def lancer_calcul_bobine(self) -> str:
         """Calcul à blanc de Bobine (rien n'est écrit dans Stash) ; identifiant du travail dans la file de Stash."""
         return str(self.requete(MUT_CALCUL_BOBINE).get("runPluginTask") or "")
+
+    def scenes_du_groupe(self, groupe_id: str) -> tuple[list[str], bool]:
+        """Scènes d'un groupe et de ses sous-groupes (un groupe Collection contient les groupes des films) ; et si le
+        groupe existe encore. Les noms des groupes sont relus au prochain besoin."""
+        self.cache.valeurs.pop("noms_groupes", None)
+        self.cache.valeurs.pop(f"representant:{groupe_id}", None)
+        g = self.requete(REQ_SCENES_DU_GROUPE, {"id": groupe_id}).get("findGroup")
+        if not g:
+            return [], False
+        ids = [str(s["id"]) for s in g.get("scenes") or []]
+        for sg in g.get("sub_groups") or []:
+            ids += [str(s["id"]) for s in (sg.get("group") or {}).get("scenes") or []]
+        return list(dict.fromkeys(ids)), True
+
+    def noms_de_groupes(self) -> set[str]:
+        """Noms (normalisés) de tous les groupes de Stash, gardés quelques minutes."""
+        en_cache = self.cache.lire("noms_groupes")
+        if en_cache is not None:
+            return set(en_cache)
+        g = self.requete(REQ_NOMS_GROUPES).get("findGroups", {}).get("groups") or []
+        noms = sorted({normaliser(str(x.get("name") or "").strip()) for x in g if x.get("name")})
+        self.cache.ecrire("noms_groupes", noms)
+        return set(noms)
+
+    def representant(self, groupe_id: str) -> str | None:
+        """Scène qui représente le film d'un groupe dans sa collection : le film entier, sinon la première partie."""
+        cle = f"representant:{groupe_id}"
+        en_cache = self.cache.lire(cle)
+        if en_cache is not None:
+            return en_cache or None
+        g = self.requete(REQ_REPRESENTANT, {"id": groupe_id}).get("findGroup") or {}
+        rangs = []
+        for s in g.get("scenes") or []:
+            entier = any(MOTIF_FILM_ENTIER.search(f.get("path") or "") for f in s.get("files") or [])
+            index = next((x.get("scene_index") for x in s.get("groups") or []
+                          if str((x.get("group") or {}).get("id")) == str(groupe_id)), None)
+            rangs.append((0 if entier else 1, index if isinstance(index, int) else 10**6, str(s["id"])))
+        choisi = min(rangs)[2] if rangs else ""
+        self.cache.ecrire(cle, choisi)
+        return choisi or None
 
     def oublier(self, scene_id: str) -> None:
         self.cache.valeurs.pop(f"scene:{scene_id}", None)

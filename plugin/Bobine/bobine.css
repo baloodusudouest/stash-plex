@@ -237,6 +237,19 @@ a.bobine-pastille:hover {
   color: var(--text-muted, #a0a8b0);
 }
 
+/* Film / Scènes (1.4.0) : pastille cliquable, boutons côte à côte dans « Créées par Bobine ». */
+.bobine-bascule {
+  border: none;
+  cursor: pointer;
+}
+
+.bobine-boutons {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 0.25rem;
+  justify-content: flex-end;
+}
+
 /* Collections (1.3.0) : films absents de Stash, sous la liste des films de la collection. */
 .bobine-absents {
   font-size: 0.8rem;

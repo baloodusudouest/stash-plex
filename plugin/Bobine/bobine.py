@@ -4,6 +4,12 @@ Version 1.1.0 : lier à la main une scène manquante (onglet « Incomplets ») �
 opération « lier » — la scène entre dans le groupe au numéro de la scène manquante, l'adresse GEVI de l'épisode
 s'ajoute à ses adresses, sa date est remplie si elle est vide (choix du 06/12/2026) ; annulable (retrait du groupe).
 
+Version 1.4.0 : Film / Scènes (tag « Bobine : Film » ou « Bobine : Scènes » sur chaque groupe, choisi tout seul —
+Film si le groupe a le film entier ou une fiche GEVI / IAFD — et modifiable sur la page ; un tag que Julien retire
+n'est jamais remis) ; tag « Bobine : Collection », affiche et résumé TMDB des collections (réglage « Clé TMDB ») ;
+recherche TMDB par titre des films entiers que Whisparr ne connaît pas (toujours à vérifier). Lus par stash-plex 0.13.0
+pour les collections Plex Studio / Site / Collection / Film / Scènes.
+
 Version 1.3.1 : nom de la collection pris sur le premier film qui le donne (Whisparr ne le donne pas toujours).
 
 Version 1.3.0 : collections de films (choix de Julien du 20/12/2026). Whisparr (`/api/v3/movie`, réglages « Adresse de
@@ -92,7 +98,7 @@ import urllib.parse
 import urllib.request
 from datetime import datetime, timezone
 
-VERSION = "1.3.1"
+VERSION = "1.4.0"
 ID_PLUGIN = "Bobine"
 DOSSIER = os.path.dirname(os.path.abspath(__file__))
 FICHIER_PROPOSITIONS = os.path.join(DOSSIER, "propositions.json")
@@ -306,11 +312,11 @@ class Cache:
         self.chemin = chemin or FICHIER_CACHE
         self.valeurs = lire_json(self.chemin, {})
 
-    def lire(self, cle: str):
+    def lire(self, cle: str, absence_jours: int | None = None):
         v = self.valeurs.get(cle)
         if not v:
             return None
-        jours = CACHE_JOURS if v.get("valeur") else CACHE_ABSENCE_JOURS
+        jours = CACHE_JOURS if v.get("valeur") else (absence_jours or CACHE_ABSENCE_JOURS)
         if time.time() - v.get("t", 0) > jours * 86400:
             return None
         return v
@@ -1290,7 +1296,9 @@ def calculer_collections(films: list[dict], scenes: list[dict], groupes: list[di
             s = par_chemin.get(f["chemin"]) if f["chemin"] else None
             if s:
                 gid = groupe_du_film(s, par_id)
-                m = {**base, "scene": _resume_scene_collection(s), "sur": True}
+                m = {**base, "scene": _resume_scene_collection(s), "sur": not f.get("par_titre")}
+                if f.get("par_titre"):
+                    m["par_titre"] = True
                 if gid:
                     g = par_id[gid]
                     m.update({"mode": "groupe", "groupe": {"id": str(g["id"]), "name": g.get("name") or ""}})
@@ -1348,6 +1356,45 @@ def calculer_collections(films: list[dict], scenes: list[dict], groupes: list[di
     return propositions, incomplets
 
 
+def ajouter_sortes_et_collections(stash: "Connexion", a_completer: list[dict], scenes: list[dict],
+                                  groupes: list[dict], tous_groupes: list[dict], essais: dict) -> list[dict]:
+    """Ajoute au bouton « Compléter les fiches » : la sorte Film / Scènes des groupes qui n'en ont pas (jamais
+    reposée si Julien l'a retirée), et la fiche des groupes Collection (tag, affiche et résumé TMDB, M7)."""
+    reglages = lire_reglages(stash)
+    try:
+        ids = Marques(stash, reglages).existants()
+    except Injoignable:
+        return a_completer
+    sortes = sortes_a_poser(scenes, groupes, ids, essais.get(CLE_SORTES) or {})
+    par_id = {g["id"]: g for g in a_completer}
+    for gid, sorte in sortes.items():
+        if gid in par_id:
+            par_id[gid]["sorte"] = sorte
+        else:
+            g = next(x for x in groupes if str(x["id"]) == gid)
+            entree = {"id": gid, "name": g["name"], "studio": (g.get("studio") or {}).get("name") or "",
+                      "adresse_gevi": None, "adresse_iafd": None, "tags": [], "manques": [], "sorte": sorte}
+            a_completer.append(entree)
+            par_id[gid] = entree
+    avec_tmdb = bool(str(reglages.get("tmdb_cle") or "").strip())
+    for g in tous_groupes:
+        tmdb = collection_du_groupe(g)
+        if not tmdb:
+            continue
+        manques = []
+        if ids.get("collection") not in {str(t["id"]) for t in g.get("tags") or []} and \
+                str(g["id"]) not in (essais.get(CLE_COLLECTIONS) or {}):
+            manques.append("tag")
+        if avec_tmdb and "default=true" in str(g.get("front_image_path") or ""):
+            manques.append("avant")
+        if avec_tmdb and not (g.get("synopsis") or "").strip():
+            manques.append("resume")
+        if manques and not deja_essaye(essais, str(g["id"]), ["collection", tmdb, [m for m in manques if m != "tag"]]):
+            a_completer.append({"id": str(g["id"]), "name": g["name"], "collection": tmdb, "manques": manques,
+                                "studio": (g.get("studio") or {}).get("name") or "", "tags": []})
+    return a_completer
+
+
 def etape_collections(stash: "Connexion", scenes: list[dict], groupes: list[dict], injoignables: list[str]):
     """Étape « collections » du calcul : rien si Whisparr n'est pas réglé, rien d'autre en panne."""
     reglages = lire_reglages(stash)
@@ -1358,9 +1405,19 @@ def etape_collections(stash: "Connexion", scenes: list[dict], groupes: list[dict
         return [], [], stats
     try:
         films = lire_whisparr(url, cle)
+        cle_tmdb = str(reglages.get("tmdb_cle") or "").strip()
+        if cle_tmdb:
+            cache = Cache()
+            try:
+                films = collections_par_titre(films, scenes, cle_tmdb, cache, stats)
+            finally:
+                cache.enregistrer()
         props, incomplets = calculer_collections(films, scenes, groupes)
     except Exception as e:                            # les films sont calculés quoi qu'il arrive aux collections
-        texte = str(e).replace(cle, "…")[:200]
+        texte = str(e).replace(cle, "…")
+        if str(reglages.get("tmdb_cle") or "").strip():
+            texte = texte.replace(str(reglages.get("tmdb_cle")).strip(), "…")
+        texte = texte[:200]
         injoignables.append(f"Whisparr ({texte})")
         journal("w", f"Bobine : collections impossibles ({texte}) — rien d'autre n'est touché")
         stats["source"] = "injoignable"
@@ -1371,6 +1428,239 @@ def etape_collections(stash: "Connexion", scenes: list[dict], groupes: list[dict
     journal("i", f"Bobine : collections — {len(props)} proposées, {len(incomplets)} incomplètes "
                  f"({stats['films_en_collection']} films de Whisparr en collection)")
     return props, incomplets, stats
+
+
+# ---------------------------------------------------------------------------------------------------------
+# Film / Scènes et collection (1.4.0, choix de Julien du 20/12/2026) : un tag sur le groupe dit à stash-plex quelle
+# sorte de collection Plex en faire. Film : le groupe a le film entier ou une fiche de film (GEVI, IAFD) ; sinon
+# Scènes. Modifiable sur la page ; un tag posé ou retiré par Julien n'est jamais remis par Bobine.
+
+TAGS_DEFAUT = {"film": "Bobine : Film", "scenes": "Bobine : Scènes", "collection": "Bobine : Collection"}
+DESCRIPTION_TAG = "Posé par Bobine : sorte du groupe pour les collections Plex (stash-plex). Ne pas renommer."
+REQ_TAG_NOM = ("query T($n: String!) { findTags(tag_filter: {name: {value: $n, modifier: EQUALS}})"
+               " { tags { id name } } }")
+MUT_TAG = "mutation T($i: TagCreateInput!) { tagCreate(input: $i) { id name } }"
+MOTIF_FICHE_FILM = re.compile(r"gayeroticvideoindex\.com/video/\d+|iafd\.com/title\.rme", re.I)
+CLE_SORTES = "_sortes"          # dans fiches.json : groupes dont Bobine a déjà posé la sorte (jamais reposée)
+CLE_COLLECTIONS = "_tag_collection"   # groupes Collection déjà tagués une fois (tag retiré par Julien : jamais remis)
+
+
+def noms_marques(reglages: dict) -> dict:
+    return {k: (str(reglages.get(f"nom_tag_{k}") or "").strip() or v) for k, v in TAGS_DEFAUT.items()}
+
+
+class Marques:
+    """Identifiants des trois tags de Bobine (lus par leur nom, créés seulement au moment d'écrire)."""
+
+    def __init__(self, stash: "Connexion", reglages: dict):
+        self.stash, self.noms, self.ids = stash, noms_marques(reglages), {}
+
+    def id(self, sorte: str, creer: bool = False) -> str | None:
+        if self.ids.get(sorte):
+            return self.ids[sorte]
+        nom = self.noms[sorte]
+        tags = self.stash.requete(REQ_TAG_NOM, {"n": nom}).get("findTags", {}).get("tags") or []
+        t = next((x for x in tags if normaliser(x["name"]) == normaliser(nom)), None)
+        if not t and creer:
+            t = self.stash.ecrire(MUT_TAG, {"i": {"name": nom, "description": DESCRIPTION_TAG}}).get("tagCreate")
+        if t and t.get("id"):
+            self.ids[sorte] = str(t["id"])
+        return self.ids.get(sorte)
+
+    def existants(self) -> dict:
+        return {sorte: i for sorte in TAGS_DEFAUT if (i := self.id(sorte))}
+
+
+def sorte_de_proposition(p: dict) -> str:
+    return "film" if p.get("film_entier") or p.get("adresse_gevi") or p.get("adresse_iafd") else "scenes"
+
+
+def sorte_du_groupe(g: dict, scenes_du_groupe: list[dict]) -> str:
+    if MOTIF_FICHE_FILM.search(" ".join(str(u) for u in g.get("urls") or [])):
+        return "film"
+    return "film" if any(est_film_entier(s) for s in scenes_du_groupe) else "scenes"
+
+
+def sortes_a_poser(scenes: list[dict], groupes_films: list[dict], ids: dict, memo: dict) -> dict:
+    """Groupes de films sans tag Bobine dont la sorte n'a jamais été posée : gid → sorte proposée."""
+    marques = {i for k, i in ids.items() if k in ("film", "scenes")}
+    par_groupe: dict[str, list[dict]] = {}
+    for sc in scenes:
+        for x in sc.get("groups") or []:
+            if x.get("group"):
+                par_groupe.setdefault(str(x["group"]["id"]), []).append(sc)
+    res = {}
+    for g in groupes_films:
+        gid = str(g["id"])
+        if gid in memo or {str(t["id"]) for t in g.get("tags") or []} & marques:
+            continue
+        res[gid] = sorte_du_groupe(g, par_groupe.get(gid) or [])
+    return res
+
+
+def poser_sorte(stash: "Connexion", marques: Marques, gid: str, sorte: str, memo: dict, forcer: bool = False) -> bool:
+    """Pose le tag Film ou Scènes (et retire l'autre) ; sans `forcer`, rien si le groupe en porte déjà un."""
+    actuel = stash.requete(REQ_GROUPE_FICHE, {"id": gid}).get("findGroup")
+    if not actuel:
+        return False
+    tags = [str(t["id"]) for t in actuel.get("tags") or []]
+    a_nous = {i for i in (marques.id("film"), marques.id("scenes")) if i}
+    if a_nous & set(tags) and not forcer:
+        memo[str(gid)] = sorte                     # déjà une sorte : rien à poser, plus jamais reproposé
+        return False
+    nouveau = marques.id(sorte, creer=True)
+    voulus = [t for t in tags if t not in a_nous] + [nouveau]
+    if voulus != tags:
+        stash.ecrire(MUT_FICHE, {"i": {"id": str(gid), "tag_ids": voulus}})
+    memo[str(gid)] = sorte                         # noté après l'écriture réussie (I6 d'Ultron)
+    return voulus != tags
+
+
+def enregistrer_memoire(essais: dict) -> None:
+    """Écrit fiches.json en reprenant les sorties posées entre-temps par une autre opération (M3 d'Ultron)."""
+    sur_disque = lire_json(FICHIER_FICHES, {})
+    for cle in (CLE_SORTES, CLE_COLLECTIONS):
+        essais[cle] = {**(sur_disque.get(cle) or {}), **(essais.get(cle) or {})}
+    ecrire_json(FICHIER_FICHES, essais)
+
+
+def tache_basculer_sorte(stash: "Connexion", reglages: dict, args: dict) -> dict:
+    """Bouton Film ⇄ Scènes de la page : réversible en rappuyant."""
+    stash.ecritures_autorisees = bool(reglages.get("ecritures"))
+    if not stash.ecritures_autorisees:
+        raise Refus("« Autoriser les écritures » n'est pas coché dans les réglages de Bobine")
+    gid = str(args.get("groupe_id") or "")
+    actuel = stash.requete(REQ_GROUPE_FICHE, {"id": gid}).get("findGroup") if gid else None
+    if not actuel:
+        raise Refus(f"le groupe {gid} n'existe plus")
+    marques = Marques(stash, reglages)
+    tags = {str(t["id"]) for t in actuel.get("tags") or []}
+    sorte = "scenes" if marques.id("film") in tags else "film"
+    sauvegarder_si_besoin(stash, lire_json(FICHIER_PROPOSITIONS, None) or {})
+    essais = lire_json(FICHIER_FICHES, {})
+    memo = essais.setdefault(CLE_SORTES, {})
+    poser_sorte(stash, marques, gid, sorte, memo, forcer=True)
+    enregistrer_memoire(essais)
+    libelle = {"film": "Film", "scenes": "Scènes"}[sorte]
+    message = f"« {actuel['name']} » : {libelle} (collection Plex « {libelle}: … »)"
+    journal("i", f"Bobine : {message}")
+    return {"message": message, "sorte": sorte}
+
+
+# --- TMDB (affiche et résumé des collections ; recherche d'un film par son titre) -----------------------------
+API_TMDB = "https://api.themoviedb.org/3"
+IMAGE_TMDB = "https://image.tmdb.org/t/p/w780"
+TMDB_PAR_CALCUL = 100        # recherches par titre nouvelles au plus à chaque calcul (le reste au suivant)
+
+
+def tmdb_get(chemin: str, params: dict, cle: str, lire=None) -> dict:
+    """Jeton v4 (« eyJ… ») dans l'en-tête ; clé v3 en paramètre, jamais montrée dans un message."""
+    lire = lire or lire_url
+    entetes = {"Accept": "application/json"}
+    params = dict(params)
+    if cle.startswith("eyJ"):
+        entetes["Authorization"] = f"Bearer {cle}"
+    else:
+        params["api_key"] = cle
+    url = f"{API_TMDB}{chemin}?{urllib.parse.urlencode(params)}"
+    try:
+        return json.loads(lire(url, entetes))
+    except Exception as e:
+        raise Injoignable(("TMDB : " + str(e)).replace(cle, "…")[:200]) from None
+
+
+def fiche_collection_tmdb(cache: Cache, tmdb: str, cle: str, lire=None) -> dict | None:
+    k = f"tmdb-collection:{tmdb}"
+    v = cache.lire(k, absence_jours=CACHE_JOURS)
+    if v is not None:
+        return v["valeur"] or None
+    if lire is None:
+        time.sleep(PAUSE_EXTERNE)
+    try:
+        d = tmdb_get(f"/collection/{int(tmdb)}", {"language": "fr-FR"}, cle, lire)
+        resume = (d.get("overview") or "").strip()
+        if not resume:
+            resume = (tmdb_get(f"/collection/{int(tmdb)}", {"language": "en-US"}, cle, lire).get("overview")
+                      or "").strip()
+    except Injoignable as e:
+        journal("w", f"Bobine : {e}")
+        return None
+    valeur = {"nom": d.get("name") or "", "resume": resume,
+              "affiche": IMAGE_TMDB + d["poster_path"] if d.get("poster_path") else None}
+    cache.ecrire(k, valeur if (valeur["resume"] or valeur["affiche"]) else None)
+    return valeur
+
+
+def champs_collection(actuel: dict, fiche: dict | None) -> dict:
+    """Affiche et résumé de la collection : seulement s'ils sont vides (Stash télécharge l'affiche par l'adresse)."""
+    champs = {}
+    if fiche:
+        if fiche.get("resume") and not (actuel.get("synopsis") or "").strip():
+            champs["synopsis"] = fiche["resume"]
+        if fiche.get("affiche") and (not actuel or "default=true" in str(actuel.get("front_image_path") or "")):
+            champs["front_image"] = fiche["affiche"]
+    return champs
+
+
+def collections_par_titre(films: list[dict], scenes: list[dict], cle: str, cache: Cache, stats: dict,
+                          lire=None) -> list[dict]:
+    """Films entiers de Stash que Whisparr ne connaît pas : collection cherchée sur TMDB par titre et année
+    (toujours « à vérifier » : I2 d'Ultron). Absence gardée 30 jours ; 100 recherches nouvelles par calcul."""
+    chemins = {f["chemin"] for f in films if f.get("chemin")}
+    par_tmdb = {f["tmdb"]: f for f in films if f.get("tmdb")}
+    ajouts, nouvelles = [], 0
+    for sc in scenes:
+        if not est_film_entier(sc) or any((f.get("path") or "") in chemins for f in sc.get("files") or []):
+            continue
+        titre = (sc.get("title") or "").strip()
+        if not titre:
+            continue
+        annee = (sc.get("date") or "")[:4]
+        k = f"tmdb-titre:{normaliser(titre)}|{annee}"
+        v = cache.lire(k, absence_jours=CACHE_JOURS)
+        if v is None:
+            if nouvelles >= TMDB_PAR_CALCUL:
+                stats["tmdb_reportees"] = stats.get("tmdb_reportees", 0) + 1
+                continue
+            nouvelles += 1
+            if lire is None:
+                time.sleep(PAUSE_EXTERNE)
+            trouve = None
+            try:
+                params = {"query": titre, "include_adult": "true"}
+                if annee.isdigit():
+                    params["year"] = annee
+                res = tmdb_get("/search/movie", params, cle, lire).get("results") or []
+                bon = next((r for r in res if normaliser(r.get("title")) == normaliser(titre)
+                            and (not annee.isdigit() or not r.get("release_date")
+                                 or abs(int(r["release_date"][:4]) - int(annee)) <= 1)), None)
+                if bon:
+                    d = tmdb_get(f"/movie/{int(bon['id'])}", {}, cle, lire)
+                    col = d.get("belongs_to_collection") or {}
+                    trouve = {"tmdb": str(bon["id"]), "collection": {"tmdb": str(col["id"]), "titre": col.get("name")
+                                                                     or ""}} if col.get("id") else None
+            except Injoignable as e:
+                journal("w", f"Bobine : {e} — recherche par titre arrêtée pour ce calcul")
+                break
+            stats["tmdb_appels"] = stats.get("tmdb_appels", 0) + 1
+            cache.ecrire(k, trouve)
+            v = {"valeur": trouve}
+        trouve = v["valeur"]
+        if not trouve:
+            continue
+        chemin = next((f.get("path") for f in sc.get("files") or [] if f.get("path")), "")
+        connu = par_tmdb.get(trouve["tmdb"])
+        if connu and connu.get("chemin"):
+            continue
+        film = {"tmdb": trouve["tmdb"], "titre": titre, "annee": int(annee) if annee.isdigit() else None,
+                "studio": (sc.get("studio") or {}).get("name") or "", "chemin": chemin,
+                "collection": (connu or {}).get("collection") or trouve["collection"], "par_titre": True}
+        if connu:
+            connu.update({"chemin": chemin, "par_titre": True})
+        else:
+            ajouts.append(film)
+            par_tmdb[film["tmdb"]] = film
+    return films + ajouts
 
 
 def tache_calculer(stash: Connexion, cache: Cache | None = None) -> dict:
@@ -1461,7 +1751,11 @@ def tache_calculer(stash: Connexion, cache: Cache | None = None) -> dict:
     }
     collections, incompletes, stats_collections = etape_collections(stash, scenes, tous_groupes, injoignables)
     resume["collections"] = stats_collections
-    a_completer = groupes_a_completer(scenes, groupes, correspondances, lire_json(FICHIER_FICHES, {}))
+    for p in propositions:
+        p["sorte"] = sorte_de_proposition(p)
+    essais = lire_json(FICHIER_FICHES, {})
+    a_completer = groupes_a_completer(scenes, groupes, correspondances, essais)
+    a_completer = ajouter_sortes_et_collections(stash, a_completer, scenes, groupes, tous_groupes, essais)
     resume["groupes_a_completer"] = len(a_completer)
     resume["groupes_incomplets"] = len(incomplets)
     resume["scenes_manquantes"] = sum(len(x["manquantes"]) for x in incomplets)
@@ -1802,6 +2096,19 @@ def creer_proposition(stash: Connexion, p: dict, scenes: list[dict], origine: st
                   "scenes_ajoutees": ajoutees}
         message = f"groupe « {entree['nom']} » ({groupe['id']}) créé : {len(ajoutees)} scènes"
 
+    try:
+        essais = lire_json(FICHIER_FICHES, {})
+        sorte = p.get("sorte") or sorte_de_proposition(p)
+        memo = essais.setdefault(CLE_SORTES, {})
+        # Groupe complété dont la sorte a déjà été posée une fois : jamais reposée (Julien a pu la retirer, I9).
+        choisie = bool(p.get("sorte_choisie"))      # pastille changée sur la page : appliquée (M5 d'Ultron)
+        if (entree["cree"] or choisie or entree["groupe_id"] not in memo) and \
+                poser_sorte(stash, Marques(stash, lire_reglages(stash)), entree["groupe_id"], sorte, memo,
+                            forcer=choisie):
+            entree["sorte"] = sorte
+        enregistrer_memoire(essais)
+    except Injoignable as e:
+        journal("w", f"Bobine : sorte Film / Scènes non posée sur « {entree['nom']} » ({e})")
     creations = lire_creations()
     if p.get("cles_reunies"):
         entree["cles_reunies"] = p["cles_reunies"]
@@ -1825,6 +2132,8 @@ def tache_creer(stash: Connexion, reglages: dict, args: dict | None = None) -> d
         p = choisir_proposition(donnees["propositions"], str(reglages.get("essai") or ""))
     if args.get("avec"):
         p = reunir(donnees["propositions"], p, args["avec"])
+    if str(args.get("sorte") or "") in ("film", "scenes"):
+        p = {**p, "sorte": str(args["sorte"]), "sorte_choisie": True}
     scenes = choisir_scenes(p, args.get("scenes"))
     if not stash.ecritures_autorisees:
         raise Refus("« Autoriser les écritures » n'est pas coché dans les réglages de Bobine")
@@ -1880,6 +2189,25 @@ def tache_creer_lot(stash: Connexion, reglages: dict, args: dict) -> dict:
     return {"message": message, "faits": faits, "echecs": echecs}
 
 
+def completer_collection(stash: "Connexion", marques: "Marques", g: dict, cle_tmdb: str, cache: Cache,
+                         memo: dict | None = None) -> list[str]:
+    """Fiche d'un groupe Collection : tag « Collection », affiche et résumé TMDB (seulement s'ils sont vides)."""
+    actuel = stash.requete(REQ_GROUPE_FICHE, {"id": g["id"]}).get("findGroup")
+    if not actuel:
+        return []
+    champs = champs_collection(actuel, fiche_collection_tmdb(cache, g["collection"], cle_tmdb) if cle_tmdb else None)
+    tags = [str(t["id"]) for t in actuel.get("tags") or []]
+    if "tag" in (g.get("manques") or ["tag"]):
+        tag = marques.id("collection", creer=True)
+        if tag and tag not in tags:
+            champs["tag_ids"] = tags + [tag]
+    if champs:
+        stash.ecrire(MUT_FICHE, {"i": {"id": str(g["id"]), **champs}})
+    if memo is not None:
+        memo[str(g["id"])] = True
+    return sorted(champs)
+
+
 def tache_fiches(stash: Connexion, reglages: dict) -> dict:
     """Complète la fiche des groupes du dernier calcul (relus juste avant ; seulement les champs vides, tags et
     adresses ajoutés ; jamais une pochette, un réalisateur ou un résumé remplacés)."""
@@ -1893,12 +2221,28 @@ def tache_fiches(stash: Connexion, reglages: dict) -> dict:
     sauvegarder_si_besoin(stash, donnees)
     cache = Cache()
     essais = lire_json(FICHIER_FICHES, {})
+    memo = essais.setdefault(CLE_SORTES, {})
+    marques = Marques(stash, reglages)
+    cle_tmdb = str(reglages.get("tmdb_cle") or "").strip()
     faits, rien, pannes = [], [], 0
     for i, g in enumerate(liste):
         progression((i + 1) / len(liste))
         try:
+            if g.get("collection"):
+                champs = completer_collection(stash, marques, g, cle_tmdb, cache,
+                                              essais.setdefault(CLE_COLLECTIONS, {}))
+                manques_restants = [m for m in g.get("manques") or [] if m != "tag" and
+                                    {"avant": "front_image", "resume": "synopsis"}[m] not in champs]
+                if manques_restants:
+                    essais[str(g["id"])] = {"signature": ["collection", g["collection"], manques_restants],
+                                            "t": time.time()}
+                (faits if champs else rien).append(g["name"])
+                pannes = 0
+                continue
             champs = completer_fiche(stash, g["id"], g.get("adresse_gevi"), g.get("adresse_iafd"), g.get("tags") or [],
-                                     cache)
+                                     cache) if (g.get("manques") or g.get("tags") or not g.get("sorte")) else []
+            if g.get("sorte") and poser_sorte(stash, marques, str(g["id"]), g["sorte"], memo):
+                champs = sorted(set(champs) | {"sorte"})
             pannes = 0
         except Injoignable as e:
             journal("w", f"Bobine : fiche « {g['name']} » — Stash injoignable ({e})")
@@ -1922,8 +2266,9 @@ def tache_fiches(stash: Connexion, reglages: dict) -> dict:
         if i % 20 == 19:
             cache.enregistrer()
     cache.enregistrer()
-    ecrire_json(FICHIER_FICHES, essais)
-    donnees["a_completer"] = [g for g in liste if g["name"] not in faits and g["name"] not in rien]
+    enregistrer_memoire(essais)
+    traites = {str(g["id"]) for g in liste[:i + 1]} if liste else set()
+    donnees["a_completer"] = [g for g in liste if str(g["id"]) not in traites]   # par identifiant (M2 d'Ultron)
     donnees["resume"]["groupes_a_completer"] = len(donnees["a_completer"])
     ecrire_json(FICHIER_PROPOSITIONS, donnees, indent=1)
     message = f"fiches complétées : {len(faits)} groupes" + (f", rien à ajouter pour {len(rien)}" if rien else "")
@@ -2085,6 +2430,8 @@ def tache_creer_collection(stash: Connexion, reglages: dict, args: dict) -> dict
         raise Refus(f"moins de {SEUIL_COLLECTION} films encore présents : « Recalculer »")
     sauvegarder_si_besoin(stash, donnees)
 
+    marques = Marques(stash, lire_reglages(stash))
+    cle_tmdb = str(lire_reglages(stash).get("tmdb_cle") or "").strip()
     groupes_crees, ordre = [], []
     entree_c = {"groupe_id": str(existante["id"]) if existante else None,
                 "nom": existante["name"] if existante else p["titre"], "cree": False}
@@ -2092,7 +2439,8 @@ def tache_creer_collection(stash: Connexion, reglages: dict, args: dict) -> dict
         for m, gid in plan_unique:
             if not gid:
                 sc = m["scene"]
-                entree = {"name": m["titre"], "urls": [ADRESSE_FILM_TMDB.format(m["tmdb"])]}
+                entree = {"name": m["titre"], "urls": [ADRESSE_FILM_TMDB.format(m["tmdb"])],
+                          "tag_ids": [marques.id("film", creer=True)]}
                 studio = sc.get("studio_id") or (p.get("studio") or {}).get("id")
                 if studio:
                     entree["studio_id"] = studio
@@ -2119,9 +2467,15 @@ def tache_creer_collection(stash: Connexion, reglages: dict, args: dict) -> dict
                       "sub_groups": [{"group_id": g, "description": str(i + 1)} for i, g in enumerate(ordre)]}
             if (p.get("studio") or {}).get("id"):
                 entree["studio_id"] = p["studio"]["id"]
-            tags = list(dict.fromkeys(str(t["id"]) for g in ordre for t in (par_id.get(g) or {}).get("tags") or []))
-            if tags:
-                entree["tag_ids"] = tags
+            # Tags des films sans ceux de Bobine (C2 d'Ultron), plus le tag Collection ; affiche et résumé TMDB.
+            a_nous = {i for i in (marques.id("film"), marques.id("scenes")) if i}
+            tags = list(dict.fromkeys(str(t["id"]) for g in ordre for t in (par_id.get(g) or {}).get("tags") or []
+                                      if str(t["id"]) not in a_nous))
+            entree["tag_ids"] = tags + [marques.id("collection", creer=True)]
+            if cle_tmdb:
+                cache = Cache()
+                entree.update(champs_collection({}, fiche_collection_tmdb(cache, p["tmdb"], cle_tmdb)))
+                cache.enregistrer()
             cree = stash.ecrire(MUT_GROUPE, {"i": entree}).get("groupCreate") or {}
             if not cree.get("id"):
                 raise Injoignable("Stash n'a pas rendu le groupe créé")
@@ -2135,6 +2489,10 @@ def tache_creer_collection(stash: Connexion, reglages: dict, args: dict) -> dict
         raise
     ajoutes = list(ordre)
     entree_c = noter_creation_collection(p, donnees, entree_c, ajoutes, groupes_crees)
+    if entree_c.get("cree"):                 # tag Collection posé à la création : jamais remis s'il est retiré (D5)
+        essais = lire_json(FICHIER_FICHES, {})
+        essais.setdefault(CLE_COLLECTIONS, {})[entree_c["groupe_id"]] = True
+        enregistrer_memoire(essais)
     journal("i", f"Bobine : {message}")
     return {"message": message, **entree_c}
 
@@ -2269,7 +2627,8 @@ def tache_lire(stash: Connexion) -> dict:
         "resume": donnees.get("resume"),
         "incomplets": donnees.get("incomplets") or [],
         "a_completer": len(donnees.get("a_completer") or []),
-        "propositions": [p for p in propositions if p["cle"] not in refus and p["cle"] not in faites],
+        "propositions": [{"sorte": sorte_de_proposition(p), **p} for p in propositions
+                         if p["cle"] not in refus and p["cle"] not in faites],
         "collections": [p for p in collections if p["cle"] not in refus and p["cle"] not in faites],
         "collections_incompletes": donnees.get("collections_incompletes") or [],
         "refusees": sorted(({"cle": k, **v, "encore_proposee": k in cles} for k, v in refus.items()),
@@ -2292,6 +2651,8 @@ def principal(entree: dict) -> dict:
             return {"output": tache_lire(stash)}
         if mode == "creer":
             return {"output": tache_creer(stash, lire_reglages(stash), args)}
+        if mode == "basculer_sorte":
+            return {"output": tache_basculer_sorte(stash, lire_reglages(stash), args)}
         if mode == "creer_collection":
             return {"output": tache_creer_collection(stash, lire_reglages(stash), args)}
         if mode == "creer_lot":

@@ -10,6 +10,7 @@ import json
 import re
 
 import httpx
+from urllib.parse import unquote
 from PIL import Image
 
 from app.config import IDENTIFIANT
@@ -83,6 +84,35 @@ class FauxStash:
                 if (st.get("parent_studio") or {}).get("id") in ids:
                     studios[st["id"]] = {"image_path": st.get("image_path") or f"http://stash.test/studio/{st['id']}/image"}
             return httpx.Response(200, json={"data": {"findStudios": {"studios": list(studios.values())}}})
+        if "NomsGroupes" in texte:
+            noms = {(x.get("group") or {}).get("name") for s in self.scenes for x in s.get("groups") or []}
+            noms |= {(c.get("group") or {}).get("name") for s in self.scenes for x in s.get("groups") or []
+                     for c in (x.get("group") or {}).get("containing_groups") or []}
+            return httpx.Response(200, json={"data": {"findGroups": {"groups": [{"name": n} for n in noms if n]}}})
+        if "Representant" in texte:
+            gid = var["id"]
+            sc = [{"id": s["id"], "files": s.get("files") or [], "groups": [
+                {"scene_index": x.get("scene_index"), "group": {"id": (x.get("group") or {}).get("id")}}
+                for x in s.get("groups") or []]} for s in self.scenes
+                  if any(str((x.get("group") or {}).get("id")) == gid for x in s.get("groups") or [])]
+            return httpx.Response(200, json={"data": {"findGroup": {"id": gid, "scenes": sc} if sc else None}})
+        if "ScenesDuGroupe" in texte:
+            gid = var["id"]
+            dans = [{"id": s["id"]} for s in self.scenes
+                    if any(str((x.get("group") or {}).get("id")) == gid for x in s.get("groups") or [])]
+            sous = {str((c.get("group") or {}).get("id")) for s in self.scenes for x in s.get("groups") or []
+                    for c in (x.get("group") or {}).get("containing_groups") or []}
+            sous_groupes = []
+            if gid in sous:
+                ids = {str((x.get("group") or {}).get("id")) for s in self.scenes for x in s.get("groups") or []
+                       if any(str((c.get("group") or {}).get("id")) == gid
+                              for c in (x.get("group") or {}).get("containing_groups") or [])}
+                for i in sorted(ids):
+                    sous_groupes.append({"group": {"scenes": [{"id": s["id"]} for s in self.scenes if any(
+                        str((x.get("group") or {}).get("id")) == i for x in s.get("groups") or [])]}})
+            existe = bool(dans or sous_groupes) and gid not in getattr(self, "detruits", set())
+            return httpx.Response(200, json={"data": {"findGroup": {"id": gid, "scenes": dans,
+                                                                    "sub_groups": sous_groupes} if existe else None}})
         if "scrapeGroupURL" in texte:
             nom = self.iafd.get(var.get("u"), "invalid or outdated page")
             return httpx.Response(200, json={"data": {"scrapeGroupURL": {"name": nom}}})
@@ -155,6 +185,11 @@ class FauxPlex:
             if params.get("type") == "18" and "titleSort.value" in params:
                 self.titres_tri[params["id"]] = params["titleSort.value"]
                 return httpx.Response(200)
+            if "collection[].tag.tag-" in params:       # retrait : Plex coupe aux virgules puis décode (unquote)
+                cle_c = self.collections.get(unquote(params["collection[].tag.tag-"]))
+                if cle_c and params.get("id") in self.membres.get(cle_c, []):
+                    self.membres[cle_c].remove(params["id"])
+                return httpx.Response(200)
             for k, v in params.items():               # comme Plex : une collection naît quand on la pose
                 if k.startswith("collection["):
                     if v not in self.collections:
@@ -163,6 +198,11 @@ class FauxPlex:
                     if params.get("id") not in liste:
                         liste.append(params.get("id"))
             return httpx.Response(200)
+        if chemin.startswith("/library/metadata/") and chemin.count("/") == 3 and requete.method == "GET" \
+                and chemin.split("/")[3] in self.elements:
+            cle = chemin.split("/")[3]
+            tags = [{"tag": t} for t, c in self.collections.items() if cle in self.membres.get(c, [])]
+            return httpx.Response(200, json={"MediaContainer": {"Metadata": [{"ratingKey": cle, "Collection": tags}]}})
         if chemin.startswith("/library/collections/") and chemin.endswith("/children"):
             cle = chemin.split("/")[3]
             meta = [{"ratingKey": k, "title": self.details.get(k, {}).get("title", k),

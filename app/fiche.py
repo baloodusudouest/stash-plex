@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+import unicodedata
 from datetime import datetime
 
 from .config import IDENTIFIANT, Reglages
@@ -124,13 +125,68 @@ def fiche(scene: dict, reglages: Reglages, photos: dict[str, str] | None = None)
     return m
 
 
-# Ordre voulu par Julien (06/12/2026), sur la fiche d'une vidéo et dans l'onglet Collections : performers, tags
-# favoris, studios (réseaux), sites, films.
-RANG_PERFORMER, RANG_TAG, RANG_STUDIO, RANG_SITE, RANG_FILM = 1, 2, 3, 4, 5
+# Ordre voulu par Julien (06/12/2026, complété le 20/12/2026), sur la fiche d'une vidéo et dans l'onglet
+# Collections : performers, tags favoris, studios (réseaux), sites, collections, films, scènes.
+RANG_PERFORMER, RANG_TAG, RANG_STUDIO, RANG_SITE, RANG_COLLECTION, RANG_FILM, RANG_SCENES = 1, 2, 3, 4, 5, 6, 7
+MOTIF_COLLECTION_TMDB = re.compile(r"themoviedb\.org/collection/\d+")
+MOTIF_FILM_ENTIER = re.compile(r"(^|[/\\])movies[/\\]", re.I)
+
+
+def est_film_entier(scene: dict) -> bool:
+    return any(MOTIF_FILM_ENTIER.search(f.get("path") or "") for f in scene.get("files") or [])
+
+
+def cle_tag(nom: str) -> str:
+    """Même comparaison des noms de tags que Bobine (M2 d'Ultron) : sans accents, casse ni ponctuation."""
+    sans_accents = unicodedata.normalize("NFKD", nom or "").encode("ascii", "ignore").decode()
+    return normaliser(sans_accents)
+
+
+def _tags(groupe: dict) -> set[str]:
+    return {cle_tag(str(t.get("name") or "")) for t in groupe.get("tags") or []}
+
+
+def est_collection(groupe: dict, reglages: Reglages) -> bool:
+    return cle_tag(reglages.tag_collection) in _tags(groupe) or \
+        any(MOTIF_COLLECTION_TMDB.search(str(u)) for u in groupe.get("urls") or [])
+
+
+def groupes_de_scene(scene: dict, reglages: Reglages, representant=None) -> list[dict]:
+    """Collections Plex tirées des groupes de Stash (Bobine 1.4.0) : « Film: » si le groupe porte le tag Film,
+    sinon « Scènes: » (au moins 2 scènes : M5 d'Ultron) ; « Collection: » sur le film entier d'un groupe rangé
+    dans un groupe Collection ; un film présent seulement en parties y entre par sa première partie
+    (`representant(id du groupe)` → scène qui représente le film ; D2 du 20/12/2026). Chaque entrée garde de quoi
+    ordonner la collection et l'illustrer."""
+    res = []
+    for lien in scene.get("groups") or []:
+        g = lien.get("group") or {}
+        nom = str(g.get("name") or "").strip()
+        if not g.get("id") or not nom or est_collection(g, reglages):
+            continue
+        film = cle_tag(reglages.tag_film) in _tags(g)
+        if (g.get("scene_count") or 0) >= 2:
+            prefixe, rang = (reglages.prefixe_film, RANG_FILM) if film else (reglages.prefixe_scenes, RANG_SCENES)
+            res.append({"nom": prefixe + nom, "rang": rang, "ordre": ("groupe", str(g["id"])),
+                        "image": g.get("front_image_path"), "groupe": (str(g["id"]), nom)})
+        parents = [c.get("group") or {} for c in g.get("containing_groups") or []]
+        parents = [cg for cg in parents if str(cg.get("name") or "").strip() and est_collection(cg, reglages)]
+        if parents and (est_film_entier(scene) or lien.get("scene_index") == 0
+                        or (representant and representant(str(g["id"])) == str(scene.get("id")))):
+            for cg in parents:
+                nom_c = str(cg["name"]).strip()
+                res.append({"nom": reglages.prefixe_collection + nom_c, "rang": RANG_COLLECTION,
+                            "groupe": (str(cg["id"]), nom_c),
+                                "ordre": ("collection", str(cg["id"])), "image": cg.get("front_image_path")})
+    return res
+
+
+def prefixes_de_groupes(reglages: Reglages) -> tuple[str, ...]:
+    """Préfixes des collections que stash-plex tire des groupes : les siennes, qu'il peut retirer d'une vidéo."""
+    return tuple(p for p in (reglages.prefixe_film, reglages.prefixe_scenes, reglages.prefixe_collection) if p)
 
 
 def collections_rangees(scene: dict, reglages: Reglages, performers_favoris: set[str], tags_favoris: set[str],
-                        film: str | None = None) -> list[tuple[str, int]]:
+                        film: str | None = None, representant=None) -> list[tuple[str, int]]:
     """Collections voulues pour une scène avec leur rang, sans doublon, dans l'ordre voulu."""
     noms: list[tuple[str, int]] = []
     studio = scene.get("studio") or {}
@@ -144,10 +200,12 @@ def collections_rangees(scene: dict, reglages: Reglages, performers_favoris: set
         parent = (studio.get("parent_studio") or {}).get("name") or studio["name"]
         noms.append((reglages.prefixe_studio + parent, RANG_STUDIO))
         noms.append((reglages.prefixe_site + studio["name"], RANG_SITE))
+    noms += [(x["nom"], x["rang"]) for x in groupes_de_scene(scene, reglages, representant)]
     if film:
         noms.append((reglages.prefixe_film + film, RANG_FILM))
     vus: set[str] = set()
-    return [(n, r) for n, r in noms if not (n in vus or vus.add(n))]
+    uniques = [(n, r) for n, r in noms if not (n in vus or vus.add(n))]
+    return sorted(uniques, key=lambda x: x[1])          # tri stable : l'ordre de chaque rang est gardé
 
 
 def collections(scene: dict, reglages: Reglages, performers_favoris: set[str], tags_favoris: set[str],
@@ -165,7 +223,8 @@ def titre_de_tri(nom: str, rang: int) -> str:
 def rang_par_prefixe(titre: str, reglages: Reglages, tags_favoris_noms: set[str]) -> int | None:
     """Rang d'une collection existante d'après son titre (préfixes de stash-plex, ou nom d'un tag favori)."""
     for prefixe, rang in ((reglages.prefixe_performer, RANG_PERFORMER), (reglages.prefixe_studio, RANG_STUDIO),
-                          (reglages.prefixe_site, RANG_SITE), (reglages.prefixe_film, RANG_FILM)):
+                          (reglages.prefixe_site, RANG_SITE), (reglages.prefixe_collection, RANG_COLLECTION),
+                          (reglages.prefixe_film, RANG_FILM), (reglages.prefixe_scenes, RANG_SCENES)):
         if prefixe and titre.startswith(prefixe):
             return rang
     if titre[len(reglages.prefixe_tag):] in tags_favoris_noms and titre.startswith(reglages.prefixe_tag):

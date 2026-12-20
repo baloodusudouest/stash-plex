@@ -27,6 +27,11 @@ class Reglages:
     prefixe_performer: str = "Performer: "
     prefixe_tag: str = ""
     prefixe_film: str = "Film: "
+    prefixe_collection: str = "Collection: "   # groupe Collection de Bobine (suite de films), 0.13.0
+    prefixe_scenes: str = "Scènes: "           # groupe de scènes qui ne forment pas un film, 0.13.0
+    tag_film: str = "Bobine : Film"            # tags posés par Bobine sur les groupes de Stash (mêmes noms des deux
+    tag_scenes: str = "Bobine : Scènes"        # côtés : réglages « Nom du tag … » du plugin Bobine)
+    tag_collection: str = "Bobine : Collection"
     films: bool = False            # regroupement des films (parties, IAFD, pochettes) : en pause, choix du 05/12/2026
     tmdb_cle: str = ""             # clé v3 de TMDB (jaquettes des films regroupés) ; vide : TMDB n'est pas interrogé
     delai_regroupement: float = 10.0   # secondes avant d'actualiser une scène modifiée
@@ -54,6 +59,11 @@ class Reglages:
             prefixe_performer=e("STASH_PLEX_PREFIXE_PERFORMER", "Performer: "),
             prefixe_tag=e("STASH_PLEX_PREFIXE_TAG", ""),
             prefixe_film=e("STASH_PLEX_PREFIXE_FILM", "Film: "),
+            prefixe_collection=e("STASH_PLEX_PREFIXE_COLLECTION", "Collection: "),
+            prefixe_scenes=e("STASH_PLEX_PREFIXE_SCENES", "Scènes: "),
+            tag_film=e("STASH_PLEX_TAG_FILM") or "Bobine : Film",
+            tag_scenes=e("STASH_PLEX_TAG_SCENES") or "Bobine : Scènes",
+            tag_collection=e("STASH_PLEX_TAG_COLLECTION") or "Bobine : Collection",
             films=_vrai(e("STASH_PLEX_FILMS", "0")),
             tmdb_cle=e("STASH_PLEX_TMDB_CLE") or "",
             delai_regroupement=float(e("STASH_PLEX_DELAI", "10") or 10),

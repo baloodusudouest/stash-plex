@@ -1,4 +1,4 @@
-// Bobine 1.3.1 — page « Regroupements » dans Stash (/plugin/bobine).
+// Bobine 1.4.0 — page « Regroupements » dans Stash (/plugin/bobine).
 // Sans JSX ni outil de construction : React de Stash par PluginApi.React.createElement.
 // Toutes les écritures passent par le script Python (runPluginOperation / runPluginTask) et ses garde-fous :
 // réglage « Autoriser les écritures », sauvegarde de la base avant la première écriture, journal des créations.
@@ -164,6 +164,7 @@
       });
       return c;
     });
+    const [sorte, setSorte] = useState(p.sorte || "scenes");
 
     const pris = p.scenes.filter((sc) => choix[sc.id] && choix[sc.id].pris);
     const positions = pris.map((sc) => Number(choix[sc.id].position));
@@ -186,7 +187,7 @@
 
     function creer() {
       const liste = pris.map((sc) => ({ id: sc.id, position: Number(choix[sc.id].position) }));
-      onCreer(p, modifie || p.cles_reunies ? liste : null);
+      onCreer(p, modifie || p.cles_reunies ? liste : null, sorte !== (p.sorte || "scenes") ? sorte : null);
     }
 
     const bloque = !ecritures || occupe || !pris.length || !positionsOk;
@@ -210,6 +211,10 @@
           "div",
           { className: "bobine-pastilles" },
           p.sure ? pastille("sûr", "ok") : null,
+          h("button", { className: "bobine-pastille bobine-bascule " + (sorte === "film" ? "bobine-info" : "bobine-neutre"),
+            disabled: occupe, onClick: () => setSorte(sorte === "film" ? "scenes" : "film"),
+            title: "collection Plex « Film: … » (les scènes forment un film) ou « Scènes: … » (scènes regroupées) ; cliquer pour changer" },
+            sorte === "film" ? "Film ⇄" : "Scènes ⇄"),
           p.mode === "completer" && p.groupe_existant
             ? h(Link, { to: `/groups/${p.groupe_existant.id}`, className: "bobine-pastille bobine-info" },
                 `compléter « ${p.groupe_existant.name} »`)
@@ -345,6 +350,7 @@
         h("tbody", null,
           p.membres.map((m) => {
             const [libelle, sorte] = m.deja ? ["déjà dans la collection", "ok"] : (LIBELLES_MEMBRE[m.mode] || [m.mode, "neutre"]);
+            const parTitre = m.par_titre ? pastille("trouvé par titre : à vérifier", "attention", "Whisparr ne connaît pas ce film ; collection trouvée sur TMDB par son titre et son année") : null;
             const pris = m.deja || ch(m).pris;
             return h("tr", { key: m.tmdb, className: pris ? "" : "bobine-ecartee" },
               h("td", { className: "bobine-case" },
@@ -363,7 +369,7 @@
                 h("div", { className: "bobine-details" },
                   [m.annee, m.scene && m.scene.studio, m.groupe && m.groupe.name !== m.titre ? `groupe « ${m.groupe.name} »` : null]
                     .filter(Boolean).join(" · ")),
-                h("div", { className: "bobine-pastilles" }, pastille(libelle, sorte),
+                h("div", { className: "bobine-pastilles" }, pastille(libelle, sorte), parTitre,
                   m.aussi && m.aussi.length ? pastille(`aussi : ${m.aussi.join(", ")}`, "neutre", "même groupe dans Stash") : null)),
               h("td", { className: "bobine-position" },
                 m.deja || !nouvelle ? null : h("label", null, "position",
@@ -809,10 +815,11 @@
       return Array.from(par.values()).sort((a, b) => (a.nom || "").localeCompare(b.nom || "", "fr"));
     }, [propositions, recherche, suresSeules, cachees, reunie]);
 
-    async function creer(p, scenes) {
+    async function creer(p, scenes, sorte) {
       setOccupes((o) => Object.assign({}, o, { [p.cle]: true }));
       try {
         const args = { mode: "creer", cle: p.cle };
+        if (sorte) args.sorte = sorte;
         if (scenes) args.scenes = JSON.stringify(scenes);
         if (p.cles_reunies) args.avec = JSON.stringify(p.cles_reunies);
         const r = await operation(args);
@@ -873,6 +880,19 @@
         await charger();
       } catch (e) {
         dire(e.message, "erreur");
+      }
+    }
+
+    async function basculerSorte(c) {
+      const cle = `sorte|${c.numero}`;
+      setOccupes((o) => Object.assign({}, o, { [cle]: true }));
+      try {
+        const r = await operation({ mode: "basculer_sorte", groupe_id: c.groupe_id });
+        dire(r && r.message ? r.message : "fait");
+      } catch (e) {
+        dire(`« ${c.nom} » : ${e.message}`, "erreur");
+      } finally {
+        if (vivant.current) setOccupes((o) => Object.assign({}, o, { [cle]: false }));
       }
     }
 
@@ -1064,9 +1084,15 @@
                 h("td", { className: "text-right" },
                   c.annulee
                     ? pastille(`annulé le ${date(c.annulee)}`, "neutre")
-                    : h("button", { className: "btn btn-secondary btn-sm", disabled: !ecritures,
-                        title: ecritures ? "défait cette création si personne n'y a touché" : "« Autoriser les écritures » n'est pas coché",
-                        onClick: () => annuler(c) }, "Annuler"))))))
+                    : h("span", { className: "bobine-boutons" },
+                        c.type !== "collection" && c.groupe_id
+                          ? h("button", { className: "btn btn-secondary btn-sm", disabled: !ecritures || !!travail || !!occupes[`sorte|${c.numero}`],
+                              title: "collection Plex « Film: … » ou « Scènes: … » : cliquer pour passer de l'un à l'autre",
+                              onClick: () => basculerSorte(c) }, "Film ⇄ Scènes")
+                          : null,
+                        h("button", { className: "btn btn-secondary btn-sm", disabled: !ecritures,
+                          title: ecritures ? "défait cette création si personne n'y a touché" : "« Autoriser les écritures » n'est pas coché",
+                          onClick: () => annuler(c) }, "Annuler")))))))
         : h("div", { className: "bobine-vide" }, "Bobine n'a encore rien créé.");
     }
 

@@ -33,3 +33,12 @@ def test_reglages_manquants(monkeypatch, capsys):
 
 def test_aucune_mutation_dans_le_plugin():
     assert "mutation" not in CHEMIN.read_text().lower()
+
+
+def test_previent_un_groupe(monkeypatch):
+    appels = []
+    monkeypatch.setattr(plexsync, "reglages", lambda c: {"adresse": "http://agent.test", "jeton": "j"})
+    monkeypatch.setattr(plexsync, "prevenir", lambda *a: appels.append(a) or 202)
+    for genre in ("Group.Update.Post", "Group.Destroy.Post"):
+        plexsync.principal({"server_connection": {}, "args": {"hookContext": {"type": genre, "id": 80}}})
+    assert appels == [("http://agent.test", "j", "80", "groupe")] * 2

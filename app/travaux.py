@@ -13,8 +13,8 @@ from PIL import Image
 from .affiche import VERSION as VERSION_AFFICHE
 from .affiche import affiche, pochette_reseau, pochette_site, version_affiche
 from .config import Reglages
-from .fiche import (adresse_iafd, collections_rangees, normaliser, numero_partie, rang_par_prefixe, titre_de_base,
-                    titre_de_tri)
+from .fiche import (adresse_iafd, collections_rangees, groupes_de_scene, normaliser, numero_partie,
+                    prefixes_de_groupes, rang_par_prefixe, titre_de_base, titre_de_tri)
 from .jaquettes import Jaquettes
 from .plex import Plex
 from .stash import Stash
@@ -53,6 +53,12 @@ class Travaux:
         self.films: dict[str, tuple[str, str, str]] = {}    # clé → (section, titre de la collection, base) à illustrer
         self.films_faits: set[str] = set()                   # collections déjà traitées (illustrées ou sans source)
         self.ordres: dict[str, tuple[str, str]] = {}         # clé → (section, titre) des collections à ordonner
+        self.ordres_groupes: dict[str, tuple[str, str]] = {}  # clé → (« groupe » | « collection », id Stash)
+        self.pochettes_groupes: dict[str, tuple[str, str, str]] = {}   # clé → (section, titre, adresse de l'image)
+        self.pochettes_groupes_faites: set[str] = set()
+        self.scenes_des_groupes: dict[str, set[str]] = {}   # groupe → scènes vues (pour nettoyer après un retrait)
+        self.noms_des_groupes: dict[str, str] = {}          # groupe → nom vu
+        self.noms_retires: set[str] = set()                 # noms (normalisés) des groupes supprimés depuis le démarrage
         self.portraits: dict[str, tuple[str, str, dict]] = {}  # clé → (section, titre, performer) à illustrer
         self.portraits_faits: set[str] = set()
         self.studios: dict[str, tuple[str, str, str, dict]] = {}   # clé → (section, titre, « site » | « reseau », studio)
@@ -119,6 +125,8 @@ class Travaux:
                     self._portrait(sid, essai)
                 elif nature == "studio":
                     self._pochette_studio(sid, essai)
+                elif nature == "pochette_groupe":
+                    self._pochette_groupe(sid, essai)
                 elif nature == "tri":
                     self._trier(sid, essai)
                 else:
@@ -147,9 +155,29 @@ class Travaux:
             return
         perf, tags = self.stash.favoris()
         film = self._film(scene) if self.reglages.films else None   # regroupement des films : en pause par défaut
-        rangees = collections_rangees(scene, self.reglages, perf, tags, film)
-        self.plex.poser_collections(sid, [n for n, _ in rangees])
+        rangees = collections_rangees(scene, self.reglages, perf, tags, film, self._representant)
+        voulues = [n for n, _ in rangees]
+        self.plex.poser_collections(sid, voulues)
+        anciennes = self._a_retirer(scene, voulues)
+        if anciennes:
+            self.plex.retirer_collections(sid, anciennes)
         section_scene = self.plex.element(sid, reconstruire=False)[1]
+        groupes = groupes_de_scene(scene, self.reglages, self._representant)
+        for g in groupes:                                   # mémoire groupe → scènes (D4 du 20/12/2026)
+            gid, nom = g["groupe"]
+            self.scenes_des_groupes.setdefault(gid, set()).add(sid)
+            self.noms_des_groupes[gid] = nom
+        for g in groupes:   # ordre dans la collection, pochette du groupe
+            cle_g = normaliser(g["nom"])
+            self.ordres[cle_g] = (section_scene, g["nom"])
+            self.ordres_groupes[cle_g] = g["ordre"]
+            with self._verrou:
+                self.en_attente[("ordre", cle_g)] = (time.monotonic() + 60.0, 0)
+            image = g.get("image") or ""
+            if image and "default=true" not in image and cle_g not in self.pochettes_groupes_faites:
+                self.pochettes_groupes[cle_g] = (section_scene, g["nom"], image)
+                with self._verrou:
+                    self.en_attente[("pochette_groupe", cle_g)] = (time.monotonic() + 30.0, 0)
         for nom, rang in rangees:                  # ordre de l'onglet Collections : titre de tri caché
             cle_t = normaliser(nom)
             if cle_t not in self.tris_faits and cle_t not in self.tris:
@@ -354,6 +382,12 @@ class Travaux:
                     self.en_attente[("ordre", cle)] = (time.monotonic() + 60.0 * (essai + 1), essai + 1)
             return
         enfants = self.plex.enfants(str(collection["ratingKey"]))
+        if cle in self.ordres_groupes:
+            voulu = self._ordre_par_stash(enfants, *self.ordres_groupes[cle])
+            actuel = [str(e["ratingKey"]) for e in enfants]
+            if voulu != actuel or str(collection.get("collectionSort")) != "2":
+                self.plex.ordonner_collection(str(collection["ratingKey"]), voulu, titre)
+            return
 
         def rang(e: dict) -> tuple:
             fichiers = [p.get("file") or "" for m in e.get("Media") or [] for p in m.get("Part") or []]
@@ -365,6 +399,94 @@ class Travaux:
         voulu = [str(e["ratingKey"]) for e in sorted(enfants, key=rang)]
         if voulu != actuel or str(collection.get("collectionSort")) != "2":
             self.plex.ordonner_collection(str(collection["ratingKey"]), voulu, titre)
+
+    def _representant(self, gid: str) -> str | None:
+        try:
+            return self.stash.representant(gid)
+        except Exception:
+            return None
+
+    def _a_retirer(self, scene: dict, voulues: list[str]) -> list[str]:
+        """Collections à nos préfixes posées sur la vidéo et plus voulues, seulement celles que stash-plex peut
+        expliquer (D1 du 20/12/2026) : nom d'un groupe de Stash (ou supprimé depuis le démarrage), ou ancien
+        « Film: » tiré du titre de la scène (versions 0.4 à 0.8). Une collection faite à la main sous un autre nom
+        n'est jamais touchée ; la comparaison ignore la casse et les espaces (I1 d'Ultron)."""
+        prefixes = prefixes_de_groupes(self.reglages)
+        voulues_n = {normaliser(v) for v in voulues}
+        candidates = [c for c in self.plex.collections_element(str(scene["id"]))
+                      if c.startswith(prefixes) and normaliser(c) not in voulues_n]
+        if not candidates:
+            return []
+        try:
+            connus = self.stash.noms_de_groupes() | self.noms_retires
+        except Exception:
+            return []
+        titre = scene.get("title") or ""
+        anciens = {normaliser(x) for x in (titre, titre_de_base(titre) or "") if x}
+        res = []
+        for c in candidates:
+            prefixe = next(p for p in prefixes if c.startswith(p))
+            suffixe = normaliser(c[len(prefixe):])
+            if suffixe in connus or (prefixe == self.reglages.prefixe_film and suffixe in anciens):
+                res.append(c)
+        return res
+
+    def groupe_modifie(self, gid: str, scenes_actuelles: list[str], existe: bool) -> int:
+        """Groupe créé, modifié ou supprimé dans Stash : ses scènes (d'avant et d'après) reçoivent de nouveau leurs
+        collections, sans relecture complète par Plex (I3 d'Ultron)."""
+        if not existe and gid in self.noms_des_groupes:
+            self.noms_retires.add(normaliser(self.noms_des_groupes[gid]))
+        ids = set(scenes_actuelles) | self.scenes_des_groupes.get(gid, set())
+        for sid in ids:
+            self.stash.oublier(sid)
+            self.poser(sid, delai=self.reglages.delai_regroupement)
+        self.scenes_des_groupes[gid] = set(scenes_actuelles)
+        return len(ids)
+
+    def _ordre_par_stash(self, enfants: list[dict], genre: str, gid: str) -> list[str]:
+        """Ordre d'une collection tirée d'un groupe : position des scènes dans le groupe (Film / Scènes), ou position
+        des films dans le groupe Collection (description posée par Bobine)."""
+        par_cle = {cle_plex: sid for sid, (cle_plex, _) in self.plex.index.items()}
+
+        def rang(e: dict) -> tuple:
+            scene = self.stash.scene(par_cle.get(str(e["ratingKey"]), "")) or {}
+            position = None
+            for lien in scene.get("groups") or []:
+                g = lien.get("group") or {}
+                if genre == "groupe" and str(g.get("id")) == gid:
+                    position = lien.get("scene_index")
+                elif genre == "collection":
+                    for c in g.get("containing_groups") or []:
+                        if str((c.get("group") or {}).get("id")) == gid and str(c.get("description") or "").isdigit():
+                            position = int(c["description"])
+            return (position if isinstance(position, int) else 10**6, str(scene.get("date") or ""),
+                    str(e.get("title") or ""))
+
+        return [str(e["ratingKey"]) for e in sorted(enfants, key=rang)]
+
+    def _pochette_groupe(self, cle: str, essai: int) -> None:
+        """Pochette d'une collection Film / Scènes / Collection : l'image avant du groupe dans Stash (M8 d'Ultron) ;
+        jamais sur une collection déjà illustrée (par nous ou à la main)."""
+        infos = self.pochettes_groupes.get(cle)
+        if not infos or not self.plex:
+            return
+        section, titre, adresse_image = infos
+        collection = self.plex.collection(section, titre)
+        if collection is None:
+            if essai < 3:
+                with self._verrou:
+                    self.en_attente[("pochette_groupe", cle)] = (time.monotonic() + 60.0 * (essai + 1), essai + 1)
+            return
+        self.pochettes_groupes.pop(cle, None)
+        self.pochettes_groupes_faites.add(cle)
+        if self.plex.collection_illustree(str(collection["ratingKey"])):
+            return
+        try:
+            octets, _ = self.stash.image(adresse_image)
+        except Exception:
+            self.etat.douteuse(f"collection « {titre} » : image du groupe illisible")
+            return
+        self.plex.illustrer_collection(str(collection["ratingKey"]), affiche(octets), titre)
 
     def _jaquette(self, cle: str, essai: int) -> None:
         infos = self.films.get(cle)
