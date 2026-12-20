@@ -1,5 +1,12 @@
 # Changements
 
+## Plugin Bobine 1.2.3 — 20/12/2026
+- Vu par Julien : « Compléter les fiches des groupes (110) » revenait après chaque calcul (celui de la nuit ou « Recalculer »), toujours avec le même nombre.
+- Cause : un groupe était compté dès qu'un champ de sa fiche était vide (réalisateur, résumé, pochette arrière…), même quand ni GEVI ni IAFD n'avaient l'information. Le bouton n'y trouvait rien, retirait le groupe de la liste, et le calcul suivant le remettait.
+- Ce qui reste vide après un passage est retenu dans `fiches.json` (dossier du plugin : adresse GEVI, adresse IAFD, champs vides). Le groupe n'est plus recompté tant que rien de cela ne change ; il revient s'il gagne une source, si un tag de ses scènes est à ajouter, ou au bout de 30 jours.
+- Le nombre ne baisse qu'après un premier passage du bouton sur un calcul 1.2.3 (le calcul 1.2.2 ne note pas les champs vides) : recalculer, cliquer une fois, puis recalculer.
+- Tests : 2 de plus.
+
 ## Plugin Bobine 1.2.2 — 06/12/2026
 - Vu par Julien : un groupe « Titre Scene 1 » + « Titre Part 2 » (sans fiche GEVI) montrait la scène 1 comme manquante (« 2 scènes sur 2, 1 manquante »).
 - Groupe sans fiche GEVI : le numéro d'une scène est sa **position dans le groupe**, sinon « Part N », sinon « Scene N » (avant : seulement « Part N »).

@@ -4,6 +4,11 @@ Version 1.1.0 : lier à la main une scène manquante (onglet « Incomplets ») �
 opération « lier » — la scène entre dans le groupe au numéro de la scène manquante, l'adresse GEVI de l'épisode
 s'ajoute à ses adresses, sa date est remplie si elle est vide (choix du 06/12/2026) ; annulable (retrait du groupe).
 
+Version 1.2.3 : « Compléter les fiches des groupes (N) » ne repropose plus, à chaque calcul, les groupes dont un champ
+reste vide faute de source (réalisateur, résumé ou pochette que ni GEVI ni IAFD n'ont) : ce qui manque encore après un
+passage est retenu dans `fiches.json` (adresse GEVI, adresse IAFD, champs vides) ; le groupe revient si l'une change,
+si un tag de ses scènes est à ajouter, ou au bout de 30 jours.
+
 Version 1.0.0 : fiche du groupe remplie quand le film est connu (seulement les champs vides, choix du 06/12/2026) :
 réalisateur et résumé de la fiche GEVI (sinon IAFD), adresses GEVI et IAFD ajoutées, tags = tous les tags des scènes
 du groupe, pochettes ; à la création, quand Bobine complète un groupe, et par le bouton « Compléter les fiches des
@@ -77,13 +82,15 @@ import urllib.parse
 import urllib.request
 from datetime import datetime, timezone
 
-VERSION = "1.2.2"
+VERSION = "1.2.3"
 ID_PLUGIN = "Bobine"
 DOSSIER = os.path.dirname(os.path.abspath(__file__))
 FICHIER_PROPOSITIONS = os.path.join(DOSSIER, "propositions.json")
 FICHIER_CACHE = os.path.join(DOSSIER, "cache.json")
 FICHIER_CREATIONS = os.path.join(DOSSIER, "creations.json")
 FICHIER_REFUS = os.path.join(DOSSIER, "refus.json")
+# Fiches de groupes essayées sans tout trouver (1.2.3) : pas reproposées tant que rien ne change, 30 jours au plus.
+FICHIER_FICHES = os.path.join(DOSSIER, "fiches.json")
 
 SEUIL_ABANDON = 30            # moins de 30 films : pas de page (choix de Julien, porte 2)
 NB_EXEMPLES = 30
@@ -1062,10 +1069,39 @@ def groupes_incomplets(scenes: list[dict], groupes: list[dict], correspondances:
     return resultat
 
 
-def groupes_a_completer(scenes: list[dict], groupes: list[dict], correspondances: dict) -> list[dict]:
+# Champ posé par remplir_fiche → manque qu'il comble.
+CHAMP_MANQUE = {"front_image": "avant", "back_image": "arriere", "director": "realisateur", "synopsis": "resume",
+                "urls": "adresse_gevi"}
+
+
+def manques_fiche(g: dict, adresse_gevi: str | None) -> list[str]:
+    """Champs vides de la fiche d'un groupe que GEVI ou IAFD pourraient remplir."""
+    m = []
+    if "default=true" in str(g.get("front_image_path") or ""):
+        m.append("avant")
+    if not g.get("back_image_path"):
+        m.append("arriere")
+    if not (g.get("director") or "").strip():
+        m.append("realisateur")
+    if not (g.get("synopsis") or "").strip():
+        m.append("resume")
+    if adresse_gevi and adresse_gevi not in (g.get("urls") or []):
+        m.append("adresse_gevi")
+    return m
+
+
+def deja_essaye(essais: dict | None, gid: str, signature: list) -> bool:
+    e = (essais or {}).get(str(gid))
+    return bool(e) and e.get("signature") == signature and time.time() - e.get("t", 0) <= CACHE_JOURS * 86400
+
+
+def groupes_a_completer(scenes: list[dict], groupes: list[dict], correspondances: dict,
+                        essais: dict | None = None) -> list[dict]:
     """Groupes de Stash dont la fiche peut gagner quelque chose : sans image avant (« default=true » dans
     front_image_path) ou arrière, sans réalisateur, sans résumé, sans l'adresse GEVI connue (avec une fiche GEVI ou
-    IAFD), ou à qui manquent des tags de ses scènes. L'opération « fiches » les complète."""
+    IAFD), ou à qui manquent des tags de ses scènes. L'opération « fiches » les complète.
+    `essais` (fiches.json) : champs restés vides au dernier passage ; un groupe dont la source et les champs vides
+    n'ont pas changé depuis (moins de 30 jours) n'est repris que pour des tags à ajouter."""
     membres: dict[str, list[dict]] = {}
     for s in scenes:
         for g in s.get("groups") or []:
@@ -1081,14 +1117,15 @@ def groupes_a_completer(scenes: list[dict], groupes: list[dict], correspondances
         deja = {str(x["id"]) for x in g.get("tags") or []}
         tags = list(dict.fromkeys(str(x["id"]) for s in membres.get(str(g["id"]), []) for x in s.get("tags") or []
                                   if str(x["id"]) not in deja))
-        manque_fiche = (video or iafd) and (
-            "default=true" in str(g.get("front_image_path") or "") or not g.get("back_image_path")
-            or not (g.get("director") or "").strip() or not (g.get("synopsis") or "").strip()
-            or (video and f"{GEVI}video/{video}" not in (g.get("urls") or [])))
-        if manque_fiche or tags:
+        adresse_gevi = f"{GEVI}video/{video}" if video else None
+        manques = manques_fiche(g, adresse_gevi) if (video or iafd) else []
+        if manques and deja_essaye(essais, g["id"], [adresse_gevi or "", iafd or "", manques]):
+            manques_a_essayer = False
+        else:
+            manques_a_essayer = bool(manques)
+        if manques_a_essayer or tags:
             res.append({"id": str(g["id"]), "name": g["name"], "studio": (g.get("studio") or {}).get("name") or "",
-                        "adresse_gevi": f"{GEVI}video/{video}" if video else None, "adresse_iafd": iafd,
-                        "tags": tags})
+                        "adresse_gevi": adresse_gevi, "adresse_iafd": iafd, "tags": tags, "manques": manques})
     return res
 
 
@@ -1177,7 +1214,7 @@ def tache_calculer(stash: Connexion, cache: Cache | None = None) -> dict:
         "sous_le_seuil": films < SEUIL_ABANDON,
         "sauvegarde_faite": False,
     }
-    a_completer = groupes_a_completer(scenes, groupes, correspondances)
+    a_completer = groupes_a_completer(scenes, groupes, correspondances, lire_json(FICHIER_FICHES, {}))
     resume["groupes_a_completer"] = len(a_completer)
     resume["groupes_incomplets"] = len(incomplets)
     resume["scenes_manquantes"] = sum(len(x["manquantes"]) for x in incomplets)
@@ -1607,6 +1644,7 @@ def tache_fiches(stash: Connexion, reglages: dict) -> dict:
         raise Refus("« Autoriser les écritures » n'est pas coché dans les réglages de Bobine")
     sauvegarder_si_besoin(stash, donnees)
     cache = Cache()
+    essais = lire_json(FICHIER_FICHES, {})
     faits, rien, pannes = [], [], 0
     for i, g in enumerate(liste):
         progression((i + 1) / len(liste))
@@ -1623,11 +1661,20 @@ def tache_fiches(stash: Connexion, reglages: dict) -> dict:
                 break
             continue
         (faits if champs else rien).append(g["name"])
+        if "manques" in g:   # calcul 1.2.3 ou plus : on retient ce qui reste vide faute de source
+            poses = {CHAMP_MANQUE[c] for c in champs if c in CHAMP_MANQUE}
+            restants = [m for m in g["manques"] if m not in poses]
+            if restants:
+                essais[str(g["id"])] = {"signature": [g.get("adresse_gevi") or "", g.get("adresse_iafd") or "",
+                                                      restants], "t": time.time()}
+            else:
+                essais.pop(str(g["id"]), None)
         if champs:
             journal("i", f"Bobine : fiche « {g['name']} » complétée ({', '.join(champs)})")
         if i % 20 == 19:
             cache.enregistrer()
     cache.enregistrer()
+    ecrire_json(FICHIER_FICHES, essais)
     donnees["a_completer"] = [g for g in liste if g["name"] not in faits and g["name"] not in rien]
     donnees["resume"]["groupes_a_completer"] = len(donnees["a_completer"])
     ecrire_json(FICHIER_PROPOSITIONS, donnees, indent=1)

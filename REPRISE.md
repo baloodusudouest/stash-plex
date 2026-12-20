@@ -15,6 +15,7 @@
 - Bobine 1.0.0 : fiche des groupes (réalisateur, résumé GEVI sinon IAFD, adresses, tags des scènes, pochettes ; champs vides seulement) à la création, en complétant, et par le bouton « Compléter les fiches des groupes ». Jamais lancée en vrai.
 - Bobine 0.9.0 : pochettes GEVI puis IAFD à la création ; bouton « Ajouter les pochettes manquantes » (groupes existants, jamais remplacées). Jamais lancée en vrai (téléchargement des images GEVI non vérifié).
 - Bobine 0.8.2 : film entier GEVI, scène confirmée par son nom (page d'épisode) avant le rapprochement par acteurs. Jamais lancée en vrai.
+- Bobine 1.2.3 : « Compléter les fiches des groupes » ne recompte plus à chaque calcul les groupes dont les champs vides n'ont aucune source (mémoire `fiches.json`, 30 jours). Jamais lancée en vrai.
 - Bobine 1.2.2 : trous de numéros d'un groupe sans GEVI lus par position, Part N ou Scene N. Jamais lancée en vrai.
 - Bobine 1.2.1 : acteurs dans les résultats de « Lier… » (communs avec GEVI en vert). Jamais lancée en vrai.
 - Bobine 1.2.0 : « Lier… » avec filtre studio (sites compris) et recherche dans le nom ou la description. Jamais lancée en vrai.
@@ -29,7 +30,7 @@
 - 0.6.0 : réunion automatique des studios du même réseau (studio parent, numéros sans chevauchement) et réunion à la main sur la page (« Réunir avec… »). **Jamais lancée sur le vrai Stash** ; si les deux sites n'ont pas de studio parent dans Stash, seule la réunion à la main s'applique.
 - Pas encore fait : collections Plex depuis les groupes (en pause, choix de Julien).
 - Le module « Part N » de `bobine.py` est une copie de `app/fiche.py` : un test vérifie qu'ils donnent les mêmes résultats ; modifier les deux ensemble.
-- `propositions.json`, `cache.json`, `creations.json` et `refus.json` vivent dans le dossier du plugin : une mise à jour par la source pourrait les effacer (jamais vérifié) ; sans `creations.json`, l'annulation n'est plus possible (la sauvegarde de Stash reste).
+- `propositions.json`, `cache.json`, `creations.json`, `refus.json` et `fiches.json` vivent dans le dossier du plugin : une mise à jour par la source pourrait les effacer (jamais vérifié) ; sans `creations.json`, l'annulation n'est plus possible (la sauvegarde de Stash reste).
 
 ## Essais sur la vraie installation (04/12/2026, soir, 0.1.0)
 - Fournisseur enregistré, bibliothèque d'essai « Stash 2 » (scanner Plex Movie, agent Stash) : fiches servies (titre, studio, genres, rôles), collections posées.

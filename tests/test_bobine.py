@@ -473,7 +473,7 @@ class FauxStash(bobine.Connexion):
 
 @pytest.fixture
 def isole(tmp_path, monkeypatch):
-    for nom in ("FICHIER_PROPOSITIONS", "FICHIER_CACHE", "FICHIER_CREATIONS", "FICHIER_REFUS"):
+    for nom in ("FICHIER_PROPOSITIONS", "FICHIER_CACHE", "FICHIER_CREATIONS", "FICHIER_REFUS", "FICHIER_FICHES"):
         monkeypatch.setattr(bobine, nom, str(tmp_path / (nom.split("_")[1].lower() + ".json")))
     monkeypatch.setattr(bobine, "PAUSE_EXTERNE", 0)
     monkeypatch.setattr(bobine.time, "sleep", lambda s: None)
@@ -1132,7 +1132,7 @@ def test_groupes_a_completer():
     corr = {"1": {"video": "700", "numero": 1}}
     assert bobine.groupes_a_completer([s1, s2], groupes, corr) == [
         {"id": "50", "name": "Film Inventé", "studio": "", "adresse_gevi": "https://gayeroticvideoindex.com/video/700",
-         "adresse_iafd": None, "tags": ["5"]}]
+         "adresse_iafd": None, "tags": ["5"], "manques": ["avant", "arriere", "realisateur", "resume", "adresse_gevi"]}]
 
 
 def test_tache_fiches(isole, monkeypatch):
@@ -1161,6 +1161,56 @@ def test_tache_fiches(isole, monkeypatch):
                     "front_image": "data:x", "back_image": "data:x"}]
     assert bobine.tache_lire(stash)["a_completer"] == 0
     assert bobine.principal({"args": {"mode": "pochettes"}})["error"].startswith("aucune fiche")   # ancien nom
+
+
+def test_fiche_sans_rien_a_ajouter_ne_revient_pas_au_calcul_suivant(isole, monkeypatch):
+    """Vu par Julien (20/12/2026) : « Compléter les fiches des groupes (110) » revenait à chaque calcul, même nombre.
+    Un groupe dont un champ reste vide faute de source (ni GEVI ni IAFD ne l'ont) n'est plus reproposé tant que rien
+    n'a changé (même adresse GEVI ou IAFD, mêmes champs vides) ; il revient s'il gagne une source ou au bout de 30 jours."""
+    stash = preparer(isole, [scene(1, "Voyage Part 1")], reglages={"ecritures": True})
+    groupe = {"id": "60", "name": "Film Sans Réalisateur", "front_image_path": "x?t=3", "back_image_path": "y",
+              "director": "", "synopsis": "", "urls": ["https://gayeroticvideoindex.com/video/702"], "tags": []}
+    stash.groupes["60"] = dict(groupe)
+    s1 = groupe_scene(scene(1, "A"), "60", "Film Sans Réalisateur", 1)
+    corr = {"1": {"video": "702", "numero": 1}}
+    a_completer = bobine.groupes_a_completer([s1], [groupe], corr, bobine.lire_json(bobine.FICHIER_FICHES, {}))
+    assert [g["id"] for g in a_completer] == ["60"] and a_completer[0]["manques"] == ["realisateur", "resume"]
+    donnees = bobine.lire_calcul()
+    donnees["a_completer"] = a_completer
+    bobine.ecrire_json(bobine.FICHIER_PROPOSITIONS, donnees)
+    monkeypatch.setattr(bobine, "page_gevi", lambda url, *a, **k: "<html>page sans fiche</html>")
+    r = bobine.tache_fiches(stash, {"ecritures": True})
+    assert r["rien"] == ["Film Sans Réalisateur"]
+    essais = bobine.lire_json(bobine.FICHIER_FICHES, {})
+    # Calcul suivant : rien n'a changé, le groupe n'est plus compté.
+    assert bobine.groupes_a_completer([s1], [groupe], corr, essais) == []
+    # Une nouvelle source (fiche IAFD) ou un tag de scène à ajouter le fait revenir.
+    avec_iafd = {**groupe, "urls": groupe["urls"] + ["https://www.iafd.com/title.rme/id=00000000-0000-0000-0000-000000000000"]}
+    assert [g["id"] for g in bobine.groupes_a_completer([s1], [avec_iafd], corr, essais)] == ["60"]
+    s1_tag = {**s1, "tags": [{"id": "9"}]}
+    assert [g["tags"] for g in bobine.groupes_a_completer([s1_tag], [groupe], corr, essais)] == [["9"]]
+    # Au bout de 30 jours, nouvel essai.
+    essais["60"]["t"] -= 31 * 86400
+    assert [g["id"] for g in bobine.groupes_a_completer([s1], [groupe], corr, essais)] == ["60"]
+
+
+def test_fiche_completee_en_partie_retient_seulement_ce_qui_manque_encore(isole, monkeypatch):
+    stash = preparer(isole, [scene(1, "Voyage Part 1")], reglages={"ecritures": True})
+    groupe = {"id": "61", "name": "Film Sans Adresse", "front_image_path": "x?t=3", "back_image_path": "y",
+              "director": "", "synopsis": "S", "urls": [], "tags": []}
+    stash.groupes["61"] = dict(groupe)
+    s1 = groupe_scene(scene(1, "A"), "61", "Film Sans Adresse", 1)
+    corr = {"1": {"video": "703", "numero": 1}}
+    donnees = bobine.lire_calcul()
+    donnees["a_completer"] = bobine.groupes_a_completer([s1], [groupe], corr, {})
+    bobine.ecrire_json(bobine.FICHIER_PROPOSITIONS, donnees)
+    monkeypatch.setattr(bobine, "page_gevi", lambda url, *a, **k: "<html>page sans fiche</html>")
+    r = bobine.tache_fiches(stash, {"ecritures": True})
+    assert r["faits"] == ["Film Sans Adresse"]   # l'adresse GEVI est posée, le réalisateur reste introuvable
+    essais = bobine.lire_json(bobine.FICHIER_FICHES, {})
+    assert essais["61"]["signature"] == ["https://gayeroticvideoindex.com/video/703", "", ["realisateur"]]
+    apres = {**groupe, "urls": ["https://gayeroticvideoindex.com/video/703"]}
+    assert bobine.groupes_a_completer([s1], [apres], corr, essais) == []
 
 
 def test_completer_un_groupe_remplit_sa_fiche(isole, monkeypatch):
