@@ -1,5 +1,9 @@
 # Changements
 
+## Plugin Bobine 1.3.1 — 20/12/2026
+- Vu par Julien : une carte de collection nommée « (collection) », sans nom. Whisparr ne donne pas le titre de la collection pour certains films (3 sur 416), et Bobine prenait celui du dernier film lu. Le premier titre non vide est gardé ; sans aucun titre : « Collection TMDB <numéro> ».
+- Tests : 1 de plus.
+
 ## Plugin Bobine 1.3.0 — 20/12/2026
 - Demande de Julien : regrouper les films par collection (collections de TMDB connues de Whisparr).
 - Deux réglages : « Adresse de Whisparr » et « Clé d'API de Whisparr ». La clé passe par l'en-tête `X-Api-Key`, n'est jamais renvoyée à la page ni écrite dans le journal.

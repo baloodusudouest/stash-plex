@@ -1,4 +1,4 @@
-// Bobine 1.3.0 — page « Regroupements » dans Stash (/plugin/bobine).
+// Bobine 1.3.1 — page « Regroupements » dans Stash (/plugin/bobine).
 // Sans JSX ni outil de construction : React de Stash par PluginApi.React.createElement.
 // Toutes les écritures passent par le script Python (runPluginOperation / runPluginTask) et ses garde-fous :
 // réglage « Autoriser les écritures », sauvegarde de la base avant la première écriture, journal des créations.

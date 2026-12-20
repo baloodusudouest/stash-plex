@@ -1548,3 +1548,15 @@ def test_reponse_whisparr_coupee_ne_casse_pas_le_calcul(isole, monkeypatch):
     d = bobine.lire_calcul()
     assert len(d["propositions"]) == 1 and d["resume"]["collections"]["source"] == "injoignable"
     assert "cle-secrete-inventee" not in json.dumps(d)
+
+
+def test_nom_de_collection_absent_sur_un_film():
+    """Vu par Julien (20/12/2026) : carte « (collection) » sans nom ; Whisparr ne donne pas toujours le titre."""
+    sc = [entier(1, "Saga"), entier(2, "Saga 2")]
+    sans_nom = film_w(11, "Saga 2", 2002, chemin=chemin_film("Saga 2"))
+    sans_nom["collection"] = {"tmdbId": 900}
+    films = [bobine.film_whisparr(film_w(10, "Saga", 2001, chemin=chemin_film("Saga"))), bobine.film_whisparr(sans_nom)]
+    assert bobine.calculer_collections(films, sc, [])[0][0]["titre"] == "Saga Inventée (collection)"
+    assert bobine.calculer_collections(films[::-1], sc, [])[0][0]["titre"] == "Saga Inventée (collection)"
+    films[0]["collection"]["titre"] = ""
+    assert bobine.calculer_collections(films, sc, [])[0][0]["titre"] == "Collection TMDB 900 (collection)"

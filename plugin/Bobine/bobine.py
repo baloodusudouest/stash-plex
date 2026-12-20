@@ -4,6 +4,8 @@ Version 1.1.0 : lier à la main une scène manquante (onglet « Incomplets ») �
 opération « lier » — la scène entre dans le groupe au numéro de la scène manquante, l'adresse GEVI de l'épisode
 s'ajoute à ses adresses, sa date est remplie si elle est vide (choix du 06/12/2026) ; annulable (retrait du groupe).
 
+Version 1.3.1 : nom de la collection pris sur le premier film qui le donne (Whisparr ne le donne pas toujours).
+
 Version 1.3.0 : collections de films (choix de Julien du 20/12/2026). Whisparr (`/api/v3/movie`, réglages « Adresse de
 Whisparr » et « Clé d'API de Whisparr ») dit à quelle collection TMDB appartient chaque film ; un film est présent quand
 son fichier est celui d'une scène de Stash (chemin exact, sûr), ou quand un groupe de Stash porte son nom (en parties, à
@@ -90,7 +92,7 @@ import urllib.parse
 import urllib.request
 from datetime import datetime, timezone
 
-VERSION = "1.3.0"
+VERSION = "1.3.1"
 ID_PLUGIN = "Bobine"
 DOSSIER = os.path.dirname(os.path.abspath(__file__))
 FICHIER_PROPOSITIONS = os.path.join(DOSSIER, "propositions.json")
@@ -1273,7 +1275,9 @@ def calculer_collections(films: list[dict], scenes: list[dict], groupes: list[di
     for f in films:
         if f.get("collection"):
             par_collection.setdefault(f["collection"]["tmdb"], []).append(f)
-            noms[f["collection"]["tmdb"]] = f["collection"]["titre"]
+            # Whisparr ne donne pas toujours le titre (vu le 20/12/2026) : le premier titre non vide est gardé.
+            if f["collection"]["titre"] and not noms.get(f["collection"]["tmdb"]):
+                noms[f["collection"]["tmdb"]] = f["collection"]["titre"]
 
     propositions, incomplets = [], []
     for tmdb, liste in par_collection.items():
@@ -1321,8 +1325,8 @@ def calculer_collections(films: list[dict], scenes: list[dict], groupes: list[di
                 studios[str(st["id"])] = {"id": str(st["id"]), "name": st.get("name") or ""}
         commun = next(iter(studios.values())) if len(studios) == 1 else None
         existant = existantes.get(tmdb)
-        p = {"cle": f"collection|{tmdb}", "tmdb": tmdb, "titre": nom_collection(noms[tmdb]),
-             "nom_source": noms[tmdb], "adresse": ADRESSE_COLLECTION.format(tmdb), "studio": commun,
+        nom = noms.get(tmdb) or f"Collection TMDB {tmdb}"
+        p = {"cle": f"collection|{tmdb}", "tmdb": tmdb, "titre": nom_collection(nom), "nom_source": nom, "adresse": ADRESSE_COLLECTION.format(tmdb), "studio": commun,
              "studios": sorted(st["name"] for st in studios.values()), "membres": membres,
              "manquants": manquants, "sure": all(m["sur"] for m in membres)}
         if existant:
