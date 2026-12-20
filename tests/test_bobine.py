@@ -418,7 +418,10 @@ class FauxStash(bobine.Connexion):
             if not g:
                 return {"findGroup": None}
             ids = [s["id"] for s in self.scenes.values() if any(x["group"]["id"] == g["id"] for x in s["groups"])]
-            return {"findGroup": {**g, "scene_count": len(ids), "scenes": [{"id": i} for i in ids]}}
+            parents = [{"group": {"id": x["id"]}} for x in self.groupes.values()
+                       if any(sg["group"]["id"] == g["id"] for sg in x.get("sub_groups") or [])]
+            return {"findGroup": {**g, "scene_count": len(ids), "scenes": [{"id": i} for i in ids],
+                                  "containing_groups": parents}}
         if "scrapeGroupURL" in texte:
             if "gayeroticvideoindex" in v["u"]:
                 if self.gevi_en_panne:
@@ -439,7 +442,10 @@ class FauxStash(bobine.Connexion):
         if "groupCreate" in texte:
             self.prochain += 1
             gid = str(self.prochain)
-            self.groupes[gid] = {"id": gid, "name": i["name"], "studio": {"id": i.get("studio_id")}}
+            self.groupes[gid] = {"id": gid, "name": i["name"], "studio": {"id": i.get("studio_id")},
+                                 "urls": list(i.get("urls") or []), "tags": [{"id": x} for x in i.get("tag_ids") or []],
+                                 "sub_groups": [{"group": {"id": x["group_id"]}, "description": x.get("description")}
+                                                for x in i.get("sub_groups") or []]}
             return {"groupCreate": {"id": gid, "name": i["name"]}}
         if "sceneUpdate" in texte:
             self.scenes[i["id"]]["groups"] = [{"group": {"id": g["group_id"], "name": self.groupes[g["group_id"]]["name"]},
@@ -464,6 +470,9 @@ class FauxStash(bobine.Connexion):
                     g[cle] = i[cle]
             if "tag_ids" in i:
                 g["tags"] = [{"id": x} for x in i["tag_ids"]]
+            if "sub_groups" in i:
+                g["sub_groups"] = [{"group": {"id": x["group_id"]}, "description": x.get("description")}
+                                   for x in i["sub_groups"]]
             return {"groupUpdate": {"id": i["id"]}}
         raise AssertionError(texte)
 
@@ -1290,3 +1299,252 @@ def test_trous_de_numeros_lit_scene_n_et_la_position():
     r = bobine.groupes_incomplets(sans_position, [{"id": "60", "name": "Cadeau"}], {}, bobine.Cache(),
                                   {"appels": 0, "erreurs": 0})
     assert [m["numero"] for m in r[0]["manquantes"]] == [2]
+
+
+# --- collections de films (1.3.0) ---------------------------------------------------------------------------
+# Forme des films de Whisparr v3 (`/api/v3/movie`, entrées itemType « movie »), titres et chemins inventés.
+
+def film_w(tmdb, titre, annee, collection=(900, "Saga Inventée"), chemin=None, studio="Studio Alpha"):
+    return {"itemType": "movie", "tmdbId": tmdb, "title": titre, "year": annee, "studioTitle": studio,
+            "hasFile": bool(chemin), "movieFile": {"path": chemin} if chemin else None,
+            "collection": {"tmdbId": collection[0], "title": collection[1]} if collection else None}
+
+
+def chemin_film(titre):
+    return f"/data/movies/{titre}.mp4"
+
+
+def test_numeros_de_collection():
+    assert bobine.numeros_collection(["Saga 2: Le Retour", "Saga", "Saga 10"]) == [2, 1, 10]
+    assert bobine.numeros_collection(["Dossiers Vol. 7: Un", "Dossiers Vol. 19: Deux"]) == [7, 19]
+    assert bobine.numeros_collection(["Premier Pas", "Mission Lointaine"]) == [None, None]
+    assert bobine.numeros_collection(["Saga 1999"]) == [None]            # une année n'est pas un numéro
+
+
+def test_nom_du_groupe_collection():
+    assert bobine.nom_collection("Saga Inventée") == "Saga Inventée (collection)"
+    assert bobine.nom_collection("Saga Inventée Collection") == "Saga Inventée Collection"
+    assert bobine.nom_collection("Les Inventés Series") == "Les Inventés Series"
+
+
+def test_lire_whisparr_garde_les_films():
+    vus = []
+
+    def lire(url, entetes):
+        vus.append((url, entetes))
+        return json.dumps([film_w(1, "Saga", 2001, chemin="/x.mp4"), {"itemType": "scene", "title": "Une scène"}])
+    films = bobine.lire_whisparr("http://whisparr:1", "cle-inventee", lire)
+    assert [f["titre"] for f in films] == ["Saga"] and films[0]["chemin"] == "/x.mp4"
+    assert films[0]["collection"] == {"tmdb": "900", "titre": "Saga Inventée"}
+    assert vus[0][0] == "http://whisparr:1/api/v3/movie" and vus[0][1]["X-Api-Key"] == "cle-inventee"
+    assert "cle-inventee" not in vus[0][0]                               # jamais la clé dans l'adresse
+
+
+def test_collection_proposee_par_chemin_et_dans_l_ordre():
+    sc = [entier(1, "Saga 2"), entier(2, "Saga"), groupe_scene(entier(3, "Saga 3"), "70", "Saga 3", 0)]
+    groupes = [{"id": "70", "name": "Saga 3", "studio": STUDIO_B, "tags": [{"id": "5"}]}]
+    films = [bobine.film_whisparr(film_w(11, "Saga 2", 2002, chemin=chemin_film("Saga 2"))),
+             bobine.film_whisparr(film_w(10, "Saga", 2001, chemin=chemin_film("Saga"))),
+             bobine.film_whisparr(film_w(12, "Saga 3", 2003, chemin=chemin_film("Saga 3"))),
+             bobine.film_whisparr(film_w(13, "Saga 4", 2004))]
+    props, incomplets = bobine.calculer_collections(films, sc, groupes)
+    assert len(props) == 1 and incomplets == []
+    p = props[0]
+    assert p["cle"] == "collection|900" and p["titre"] == "Saga Inventée (collection)" and p["mode"] == "nouveau"
+    assert [m["titre"] for m in p["membres"]] == ["Saga", "Saga 2", "Saga 3"]
+    assert [m["mode"] for m in p["membres"]] == ["film_seul", "film_seul", "groupe"]
+    assert p["membres"][2]["groupe"]["id"] == "70" and p["sure"]
+    assert [x["titre"] for x in p["manquants"]] == ["Saga 4"]
+    assert p["studio"] == STUDIO_B
+
+
+def test_collection_sous_le_seuil_et_film_en_parties():
+    sc = [entier(1, "Saga"), groupe_scene(scene(2, "Saga 2 Part 1"), "71", "Saga 2", 1)]
+    groupes = [{"id": "71", "name": "Saga 2", "studio": STUDIO_A}]
+    films = [bobine.film_whisparr(film_w(10, "Saga", 2001, chemin=chemin_film("Saga"))),
+             bobine.film_whisparr(film_w(11, "Saga 2", 2002))]
+    p = bobine.calculer_collections(films, sc, groupes)[0][0]
+    assert [m["mode"] for m in p["membres"]] == ["film_seul", "parties"]
+    assert not p["sure"]                                                 # rapproché par le nom : à vérifier
+    assert bobine.calculer_collections(films[:1], sc, groupes)[0] == []  # un seul film : pas de proposition
+
+
+def test_collection_existante_completee_et_exclue_des_films():
+    coll = {"id": "80", "name": "Saga Inventée (collection)", "urls": ["https://www.themoviedb.org/collection/900"],
+            "sub_groups": [{"group": {"id": "70"}, "description": "1"}]}
+    sc = [groupe_scene(entier(1, "Saga"), "70", "Saga", 0), entier(2, "Saga 2")]
+    groupes = [coll, {"id": "70", "name": "Saga", "studio": STUDIO_B}]
+    films = [bobine.film_whisparr(film_w(10, "Saga", 2001, chemin=chemin_film("Saga"))),
+             bobine.film_whisparr(film_w(11, "Saga 2", 2002, chemin=chemin_film("Saga 2"))),
+             bobine.film_whisparr(film_w(12, "Saga 3", 2003))]
+    props, incomplets = bobine.calculer_collections(films, sc, groupes)
+    assert props[0]["mode"] == "completer" and props[0]["groupe_existant"]["id"] == "80"
+    assert [m.get("deja", False) for m in props[0]["membres"]] == [True, False]
+    assert incomplets[0]["groupe"]["id"] == "80" and [x["titre"] for x in incomplets[0]["manquants"]] == ["Saga 3"]
+    assert bobine.groupes_de_films(groupes) == [groupes[1]]              # C1 : la collection n'est pas un film
+
+
+def sans_gevi(*a, **k):
+    raise OSError("réseau coupé dans les tests")
+
+
+def test_calcul_avec_whisparr(isole, monkeypatch):
+    monkeypatch.setattr(bobine, "page_gevi", sans_gevi)
+    monkeypatch.setattr(bobine, "lire_whisparr", lambda url, cle, lire=None: [
+        bobine.film_whisparr(film_w(10, "Saga", 2001, chemin=chemin_film("Saga"))),
+        bobine.film_whisparr(film_w(11, "Saga 2", 2002, chemin=chemin_film("Saga 2")))])
+    stash = preparer(isole, [entier(1, "Saga"), entier(2, "Saga 2")],
+                     reglages={"whisparr_url": "http://whisparr:1", "whisparr_cle": "cle-secrete-inventee"})
+    d = bobine.lire_calcul()
+    assert d["resume"]["collections"]["propositions"] == 1 and len(d["collections"]) == 1
+    lu = bobine.tache_lire(stash)
+    assert len(lu["collections"]) == 1 and "cle-secrete-inventee" not in json.dumps(lu)     # la clé n'est jamais renvoyée
+
+
+def test_calcul_sans_whisparr_ou_en_panne(isole, monkeypatch):
+    monkeypatch.setattr(bobine, "page_gevi", sans_gevi)
+    preparer(isole, [entier(1, "Saga")])
+    assert bobine.lire_calcul()["resume"]["collections"]["source"] == "non réglé"
+
+    def panne(url, cle, lire=None):
+        raise bobine.Injoignable("délai dépassé")
+    monkeypatch.setattr(bobine, "lire_whisparr", panne)
+    preparer(isole, [entier(1, "Saga")], reglages={"whisparr_url": "http://w:1", "whisparr_cle": "x"})
+    r = bobine.lire_calcul()["resume"]
+    assert any("Whisparr" in x for x in r["sources_injoignables"]) and r["collections"]["propositions"] == 0
+
+
+def preparer_collection(isole, monkeypatch, scenes, groupes=(), films=None):
+    monkeypatch.setattr(bobine, "page_gevi", sans_gevi)
+    films = films or [film_w(10, "Saga", 2001, chemin=chemin_film("Saga")),
+                      film_w(11, "Saga 2", 2002, chemin=chemin_film("Saga 2"))]
+    monkeypatch.setattr(bobine, "lire_whisparr", lambda url, cle, lire=None: [bobine.film_whisparr(f) for f in films])
+    return preparer(isole, scenes, groupes, reglages={"whisparr_url": "http://w:1", "whisparr_cle": "x",
+                                                      "ecritures": True})
+
+
+def test_creer_une_collection_et_l_annuler(isole, monkeypatch):
+    sc = [entier(1, "Saga"), groupe_scene(entier(2, "Saga 2"), "70", "Saga 2", 0)]
+    stash = preparer_collection(isole, monkeypatch, sc, [{"id": "70", "name": "Saga 2", "studio": STUDIO_B,
+                                                          "tags": [{"id": "5"}]}])
+    with pytest.raises(bobine.Refus, match="Autoriser"):
+        bobine.tache_creer_collection(stash, {}, {"cle": "collection|900"})
+    r = bobine.tache_creer_collection(stash, {"ecritures": True}, {"cle": "collection|900"})
+    assert r["cree"] and len(r["groupes_crees"]) == 1
+    seul = stash.groupes[r["groupes_crees"][0]["id"]]
+    assert seul["name"] == "Saga" and seul["urls"] == ["https://www.themoviedb.org/movie/10"]
+    assert [x["group"]["id"] for x in stash.scenes["1"]["groups"]] == [seul["id"]]
+    coll = stash.groupes[r["groupe_id"]]
+    assert coll["name"] == "Saga Inventée (collection)" and coll["urls"] == ["https://www.themoviedb.org/collection/900"]
+    assert [(x["group"]["id"], x["description"]) for x in coll["sub_groups"]] == [(seul["id"], "1"), ("70", "2")]
+    assert coll["studio"]["id"] == "2" and coll["tags"] == [{"id": "5"}]
+    assert "backupDatabase" in stash.ecritures[0][0]
+    # déjà créée : plus proposée ; anti-doublon si on insiste
+    assert bobine.tache_lire(stash)["collections"] == []
+    with pytest.raises(bobine.Refus, match="existe déjà"):
+        bobine.tache_creer_collection(stash, {"ecritures": True}, {"cle": "collection|900"})
+    # annulation : la collection puis le groupe « film seul », la scène retrouve sa liberté
+    a = bobine.tache_annuler(stash, {"ecritures": True}, {"numero": r["numero"]})
+    assert r["groupe_id"] not in stash.groupes and seul["id"] not in stash.groupes and "70" in stash.groupes
+    assert stash.scenes["1"]["groups"] == [] and "collection" in a["message"]
+
+
+def test_annuler_refuse_si_la_collection_a_change(isole, monkeypatch):
+    sc = [entier(1, "Saga"), entier(2, "Saga 2")]
+    stash = preparer_collection(isole, monkeypatch, sc)
+    r = bobine.tache_creer_collection(stash, {"ecritures": True}, {"cle": "collection|900"})
+    stash.groupes[r["groupe_id"]]["sub_groups"].append({"group": {"id": "99"}, "description": None})  # ajout à la main
+    with pytest.raises(bobine.Refus, match="a changé"):
+        bobine.tache_annuler(stash, {"ecritures": True}, {"numero": r["numero"]})
+    assert r["groupe_id"] in stash.groupes
+
+
+def test_completer_une_collection_garde_les_sous_groupes(isole, monkeypatch):
+    coll = {"id": "80", "name": "Saga Inventée (collection)", "urls": ["https://www.themoviedb.org/collection/900"],
+            "sub_groups": [{"group": {"id": "77"}, "description": "à la main"},
+                           {"group": {"id": "70"}, "description": "1"}]}
+    sc = [groupe_scene(entier(1, "Saga"), "70", "Saga", 0), entier(2, "Saga 2")]
+    stash = preparer_collection(isole, monkeypatch, sc, [coll, {"id": "70", "name": "Saga", "studio": STUDIO_B},
+                                                         {"id": "77", "name": "Bonus", "studio": STUDIO_B}])
+    r = bobine.tache_creer_collection(stash, {"ecritures": True}, {"cle": "collection|900"})
+    assert not r["cree"]
+    sg = [(x["group"]["id"], x["description"]) for x in stash.groupes["80"]["sub_groups"]]
+    # à la suite, sans toucher à l'ordre ni aux descriptions de Julien
+    assert sg == [("77", "à la main"), ("70", "1"), (r["groupes_crees"][0]["id"], "3")]
+    bobine.tache_annuler(stash, {"ecritures": True}, {"numero": r["numero"]})
+    assert [(x["group"]["id"], x["description"]) for x in stash.groupes["80"]["sub_groups"]] == \
+        [("77", "à la main"), ("70", "1")]
+    assert r["groupes_crees"][0]["id"] not in stash.groupes
+
+
+def test_refuser_une_collection(isole, monkeypatch):
+    stash = preparer_collection(isole, monkeypatch, [entier(1, "Saga"), entier(2, "Saga 2")])
+    r = bobine.tache_refuser({"cle": "collection|900"})
+    assert "Saga Inventée" in r["message"]
+    lu = bobine.tache_lire(stash)
+    assert lu["collections"] == [] and lu["refusees"][0]["cle"] == "collection|900"
+
+
+def test_choix_des_films_et_de_l_ordre(isole, monkeypatch):
+    films = [film_w(10, "Saga", 2001, chemin=chemin_film("Saga")), film_w(11, "Saga 2", 2002, chemin=chemin_film("Saga 2")),
+             film_w(12, "Saga 3", 2003, chemin=chemin_film("Saga 3"))]
+    stash = preparer_collection(isole, monkeypatch, [entier(1, "Saga"), entier(2, "Saga 2"), entier(3, "Saga 3")],
+                                films=films)
+    with pytest.raises(bobine.Refus, match="au moins 2"):
+        bobine.tache_creer_collection(stash, {"ecritures": True}, {"cle": "collection|900", "membres": ["11"]})
+    r = bobine.tache_creer_collection(stash, {"ecritures": True},
+                                      {"cle": "collection|900", "membres": json.dumps(["12", "10"])})
+    noms = [stash.groupes[x["group"]["id"]]["name"] for x in stash.groupes[r["groupe_id"]]["sub_groups"]]
+    assert noms == ["Saga 3", "Saga"]
+
+
+def test_annulation_garde_un_groupe_film_seul_modifie(isole, monkeypatch):
+    stash = preparer_collection(isole, monkeypatch, [entier(1, "Saga"), entier(2, "Saga 2")])
+    r = bobine.tache_creer_collection(stash, {"ecritures": True}, {"cle": "collection|900"})
+    seuls = [x["id"] for x in r["groupes_crees"]]
+    stash.groupes[seuls[0]]["name"] = "Saga, renommé à la main"
+    a = bobine.tache_annuler(stash, {"ecritures": True}, {"numero": r["numero"]})
+    assert seuls[0] in stash.groupes and seuls[1] not in stash.groupes and "gardés" in a["message"]
+
+
+def test_panne_en_route_reste_annulable(isole, monkeypatch):
+    stash = preparer_collection(isole, monkeypatch, [entier(1, "Saga"), entier(2, "Saga 2")])
+    ecrire = stash.ecrire
+
+    def en_panne(texte, variables=None):
+        if "groupCreate" in texte and (variables or {}).get("i", {}).get("sub_groups"):
+            raise bobine.Injoignable("délai dépassé")
+        return ecrire(texte, variables)
+    stash.ecrire = en_panne
+    with pytest.raises(bobine.Injoignable):
+        bobine.tache_creer_collection(stash, {"ecritures": True}, {"cle": "collection|900"})
+    c = bobine.lire_creations()[-1]
+    assert c["type"] == "collection" and c.get("inachevee") and len(c["groupes_crees"]) == 2
+    stash.ecrire = ecrire
+    bobine.tache_annuler(stash, {"ecritures": True}, {"numero": c["numero"]})
+    assert all(x["id"] not in stash.groupes for x in c["groupes_crees"])
+
+
+def test_un_meme_groupe_ne_compte_qu_une_fois():
+    sc = [groupe_scene(entier(1, "Saga"), "70", "Saga", 0)]
+    sc.append(scene(2, "Saga 2", chemin=chemin_film("Saga 2"), groupes=[{"id": "70", "name": "Saga"}]))
+    films = [bobine.film_whisparr(film_w(10, "Saga", 2001, chemin=chemin_film("Saga"))),
+             bobine.film_whisparr(film_w(11, "Saga 2", 2002, chemin=chemin_film("Saga 2"))),
+             bobine.film_whisparr(film_w(12, "Saga 3", 2003, chemin=chemin_film("Saga 3")))]
+    sc.append(entier(3, "Saga 3"))
+    p = bobine.calculer_collections(films, sc, [{"id": "70", "name": "Saga", "studio": STUDIO_B}])[0][0]
+    assert [m["titre"] for m in p["membres"]] == ["Saga", "Saga 3"] and p["membres"][0]["aussi"] == ["Saga 2"]
+
+
+def test_reponse_whisparr_coupee_ne_casse_pas_le_calcul(isole, monkeypatch):
+    import http.client
+    monkeypatch.setattr(bobine, "page_gevi", sans_gevi)
+
+    def coupee(url, entetes):
+        raise http.client.IncompleteRead(b"[")
+    monkeypatch.setattr(bobine, "lire_url", coupee)
+    preparer(isole, [scene(1, "Voyage Part 1"), scene(2, "Voyage Part 2")],
+             reglages={"whisparr_url": "http://w:1", "whisparr_cle": "cle-secrete-inventee"})
+    d = bobine.lire_calcul()
+    assert len(d["propositions"]) == 1 and d["resume"]["collections"]["source"] == "injoignable"
+    assert "cle-secrete-inventee" not in json.dumps(d)

@@ -1,5 +1,19 @@
 # Changements
 
+## Plugin Bobine 1.3.0 — 20/12/2026
+- Demande de Julien : regrouper les films par collection (collections de TMDB connues de Whisparr).
+- Deux réglages : « Adresse de Whisparr » et « Clé d'API de Whisparr ». La clé passe par l'en-tête `X-Api-Key`, n'est jamais renvoyée à la page ni écrite dans le journal.
+- Au calcul : lecture de `/api/v3/movie` (films seulement). Un film est présent quand son fichier est celui d'une scène de Stash (chemin exact : sûr), ou quand un groupe de Stash porte son nom (en parties : à vérifier). `/api/v3/collection` n'est pas utilisé (incomplet sur la vraie installation).
+- Au moins 2 films présents : proposition d'un groupe « Collection » (nom de la collection, « (collection) » ajouté s'il ne le dit pas déjà ; adresse TMDB de la collection, studio commun, tags des films). Ses **sous-groupes** sont les groupes des films, dans l'ordre de la suite (numéro du titre, puis année). Un film présent sans groupe reçoit le sien (film entier en position 0, adresse TMDB du film).
+- Une collection déjà dans Stash est reconnue par son adresse TMDB (jamais par son nom) : « Compléter » ajoute les films nouveaux, garde les sous-groupes ajoutés à la main.
+- Les groupes Collection sont exclus du calcul des films, des Incomplets et des fiches.
+- Page : onglet **Collections** (cartes, films cochés et positions modifiables, Créer / Compléter, Refuser, films absents de Stash), collections incomplètes, refus et annulation (« Créées par Bobine »).
+- Annulation : seulement si les sous-groupes n'ont pas changé ; les groupes « film seul » créés pour la collection sont supprimés s'ils n'ont qu'une scène.
+- Revue d'Ultron : tout est vérifié avant la première écriture ; une panne en route reste notée et annulable ; une collection complétée garde l'ordre et les descriptions déjà posés (films ajoutés à la suite, annulation exacte) ; un groupe « film seul » n'est supprimé à l'annulation que s'il est intact ; un même groupe n'entre qu'une fois ; une réponse de Whisparr coupée ou illisible ne casse jamais le calcul des films ; pas de redirection avec la clé.
+- Films absents d'une collection déjà dans Stash : dans l'onglet Incomplets.
+- Pas encore : Film / Scènes, affiche et résumé de la collection (TMDB), recherche TMDB par titre, collections Plex (stash-plex 0.13.0).
+- Tests : 17 de plus.
+
 ## Plugin Bobine 1.2.3 — 20/12/2026
 - Vu par Julien : « Compléter les fiches des groupes (110) » revenait après chaque calcul (celui de la nuit ou « Recalculer »), toujours avec le même nombre.
 - Cause : un groupe était compté dès qu'un champ de sa fiche était vide (réalisateur, résumé, pochette arrière…), même quand ni GEVI ni IAFD n'avaient l'information. Le bouton n'y trouvait rien, retirait le groupe de la liste, et le calcul suivant le remettait.

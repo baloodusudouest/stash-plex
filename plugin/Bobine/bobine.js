@@ -1,4 +1,4 @@
-// Bobine 1.2.1 — page « Regroupements » dans Stash (/plugin/bobine).
+// Bobine 1.3.0 — page « Regroupements » dans Stash (/plugin/bobine).
 // Sans JSX ni outil de construction : React de Stash par PluginApi.React.createElement.
 // Toutes les écritures passent par le script Python (runPluginOperation / runPluginTask) et ses garde-fous :
 // réglage « Autoriser les écritures », sauvegarde de la base avant la première écriture, journal des créations.
@@ -281,6 +281,154 @@
           encours ? "…" : p.mode === "completer" ? "Compléter" : "Créer")
       )
     );
+  }
+
+
+  // ---------------------------------------------------------------------------------------------------------
+  // Carte d'une collection (1.3.0) : films d'une même suite (Whisparr / TMDB), rangés en sous-groupes d'un groupe.
+
+  const LIBELLES_MEMBRE = {
+    groupe: ["groupe existant", "neutre"],
+    film_seul: ["groupe à créer", "info"],
+    parties: ["en parties : à vérifier", "attention"],
+  };
+
+  function CarteCollection(props) {
+    const { p, ecritures, occupe, encours, onCreer, onRefuser } = props;
+    const [choix, setChoix] = useState(() => {
+      const c = {};
+      p.membres.forEach((m, i) => { c[m.tmdb] = { pris: !m.deja, position: i + 1 }; });
+      return c;
+    });
+    // Après « Recalculer », une carte de même clé peut recevoir un film de plus : valeur par défaut (7 d'Ultron).
+    const ch = (m) => choix[m.tmdb] || { pris: !m.deja, position: p.membres.indexOf(m) + 1 };
+    const nouvelle = p.mode === "nouveau";              // Compléter : les films s'ajoutent à la suite, sans position
+    const nouveaux = p.membres.filter((m) => !m.deja && ch(m).pris);
+    const positions = nouveaux.map((m) => Number(ch(m).position));
+    const positionsOk = !nouvelle || positions.every((n) => Number.isInteger(n) && n >= 1 && n <= 999);
+    const seuil = nouvelle ? 2 : 1;
+    const modifie = p.membres.some((m, i) => !m.deja && (!ch(m).pris || (nouvelle && Number(ch(m).position) !== i + 1)));
+
+    function changer(m, champ, valeur) {
+      setChoix((c) => Object.assign({}, c, { [m.tmdb]: Object.assign({}, ch(m), { [champ]: valeur }) }));
+    }
+
+    function creer() {
+      const ordre = nouvelle
+        ? nouveaux.slice().sort((a, b) => Number(ch(a).position) - Number(ch(b).position)) : nouveaux;
+      onCreer(p, modifie ? ordre.map((m) => m.tmdb) : null);
+    }
+
+    const bloque = !ecritures || occupe || nouveaux.length < seuil || !positionsOk;
+    let motif = "";
+    if (!ecritures) motif = "« Autoriser les écritures » n'est pas coché dans les réglages de Bobine";
+    else if (nouveaux.length < seuil) motif = p.mode === "nouveau" ? "au moins 2 films cochés" : "aucun film coché";
+    else if (!positionsOk) motif = "position entre 1 et 999";
+
+    return h(
+      "div",
+      { className: "bobine-carte" + (p.sure ? " bobine-sure" : "") },
+      h("div", { className: "bobine-carte-tete" },
+        h("div", { className: "bobine-titre" }, p.titre),
+        h("a", { className: "bobine-lien-gevi", href: p.adresse, target: "_blank", rel: "noopener noreferrer",
+          title: "la collection sur TMDB (nouvel onglet)" }, "TMDB ↗"),
+        h("div", { className: "bobine-pastilles" },
+          p.sure ? pastille("sûr", "ok", "chaque film est le fichier que Whisparr connaît") : pastille("à vérifier", "attention"),
+          p.mode === "completer" && p.groupe_existant
+            ? h(Link, { to: `/groups/${p.groupe_existant.id}`, className: "bobine-pastille bobine-info" },
+                `compléter « ${p.groupe_existant.name} »`)
+            : pastille("nouvelle collection", "info"),
+          p.studio ? pastille(p.studio.name) : (p.studios && p.studios.length > 1
+            ? pastille(`${p.studios.length} studios`, "neutre", p.studios.join(", ")) : null),
+          p.manquants.length ? pastille(`${p.manquants.length} film${p.manquants.length > 1 ? "s" : ""} absent${p.manquants.length > 1 ? "s" : ""}`, "neutre") : null)),
+      h("table", { className: "bobine-scenes" },
+        h("tbody", null,
+          p.membres.map((m) => {
+            const [libelle, sorte] = m.deja ? ["déjà dans la collection", "ok"] : (LIBELLES_MEMBRE[m.mode] || [m.mode, "neutre"]);
+            const pris = m.deja || ch(m).pris;
+            return h("tr", { key: m.tmdb, className: pris ? "" : "bobine-ecartee" },
+              h("td", { className: "bobine-case" },
+                h("input", { type: "checkbox", checked: pris, disabled: occupe || m.deja,
+                  title: m.deja ? "déjà dans la collection" : "mettre ce film dans la collection",
+                  onChange: (e) => changer(m, "pris", e.target.checked) })),
+              h("td", { className: "bobine-vignette" },
+                m.scene
+                  ? h("a", { href: adresse(`/scenes/${m.scene.id}`), target: "_blank", rel: "noopener" },
+                      h("img", { src: adresse(`/scene/${m.scene.id}/screenshot`), loading: "lazy", alt: "" }))
+                  : h("div", { className: "bobine-sans-photo" }, "▦")),
+              h("td", { className: "bobine-scene" },
+                m.groupe
+                  ? h(Link, { to: `/groups/${m.groupe.id}` }, m.titre)
+                  : (m.scene ? h("a", { href: adresse(`/scenes/${m.scene.id}`), target: "_blank", rel: "noopener" }, m.titre) : m.titre),
+                h("div", { className: "bobine-details" },
+                  [m.annee, m.scene && m.scene.studio, m.groupe && m.groupe.name !== m.titre ? `groupe « ${m.groupe.name} »` : null]
+                    .filter(Boolean).join(" · ")),
+                h("div", { className: "bobine-pastilles" }, pastille(libelle, sorte),
+                  m.aussi && m.aussi.length ? pastille(`aussi : ${m.aussi.join(", ")}`, "neutre", "même groupe dans Stash") : null)),
+              h("td", { className: "bobine-position" },
+                m.deja || !nouvelle ? null : h("label", null, "position",
+                  h("input", { type: "number", min: 1, max: 999, className: "form-control form-control-sm text-input",
+                    value: ch(m).position, disabled: occupe || !ch(m).pris,
+                    onChange: (e) => changer(m, "position", e.target.value) }))));
+          }))),
+      p.manquants.length
+        ? h("div", { className: "bobine-absents" },
+            "Absents de Stash : " + p.manquants.map((x) => x.titre + (x.annee ? ` (${x.annee})` : "")).join(" · "))
+        : null,
+      h("div", { className: "bobine-actions" },
+        modifie ? h("span", { className: "bobine-note" }, "choix modifié") : null,
+        h("button", { className: "btn btn-secondary btn-sm", disabled: occupe, onClick: () => onRefuser(p),
+          title: "ne plus proposer cette collection (rien n'est écrit dans Stash)" }, "Refuser"),
+        h("button", { className: "btn btn-primary btn-sm", disabled: bloque, title: motif, onClick: creer },
+          encours ? "…" : p.mode === "completer" ? "Compléter" : "Créer"))
+    );
+  }
+
+  function CollectionsIncompletes(props) {
+    const { incompletes } = props;
+    return (
+      incompletes.length
+        ? h("section", { className: "bobine-studio" },
+            h("div", { className: "bobine-studio-tete" },
+              h("span", { className: "bobine-titre" }, "Collections incomplètes"),
+              h("span", { className: "bobine-compte" }, `${incompletes.length} dans Stash, des films absents`)),
+            incompletes.map((x) => h("div", { key: x.cle, className: "bobine-carte" },
+              h("div", { className: "bobine-carte-tete" },
+                h(Link, { to: `/groups/${x.groupe.id}`, className: "bobine-titre" }, x.groupe.name),
+                h("a", { className: "bobine-lien-gevi", href: x.adresse, target: "_blank", rel: "noopener noreferrer" }, "TMDB ↗"),
+                h("div", { className: "bobine-pastilles" },
+                  pastille(`${x.presents} présent${x.presents > 1 ? "s" : ""}`, "info"),
+                  pastille(`${x.manquants.length} absent${x.manquants.length > 1 ? "s" : ""}`, "attention"))),
+              h("div", { className: "bobine-absents" },
+                x.manquants.map((m) => m.titre + (m.annee ? ` (${m.annee})` : "")).join(" · ")))))
+        : null);
+  }
+
+  function Collections(props) {
+    const { collections, calcule, ecritures, occupes, travail, onCreer, onRefuser, source } = props;
+    const [recherche, setRecherche] = useState("");
+    const [suresSeules, setSuresSeules] = useState(false);
+    const q = normaliser(recherche.trim());
+    const liste = collections.filter((p) => (!suresSeules || p.sure) && (!q || normaliser(
+      [p.titre, p.nom_source].concat(p.studios || [], p.membres.map((m) => m.titre)).join(" ")).includes(q)));
+    const occupe = Object.values(occupes).some(Boolean) || !!travail;
+    if (!collections.length) {
+      let texte = "Lancer « Recalculer » pour chercher les collections.";
+      if (calcule && source === "non réglé") texte = "Renseigner l'adresse et la clé de Whisparr dans les réglages de Bobine (Réglages › Plugins), puis « Recalculer ».";
+      else if (calcule && source === "injoignable") texte = "Whisparr était injoignable au dernier calcul : voir le journal de Stash, puis « Recalculer ».";
+      else if (calcule) texte = "Aucune collection à proposer au dernier calcul.";
+      return h("div", { className: "bobine-vide" }, texte);
+    }
+    return h("div", null,
+      h("div", { className: "bobine-filtres" },
+        h("input", { type: "search", className: "form-control text-input", placeholder: "Chercher une collection, un film, un studio…",
+          value: recherche, onChange: (e) => setRecherche(e.target.value) }),
+        h("label", { className: "bobine-coche" },
+          h("input", { type: "checkbox", checked: suresSeules, onChange: (e) => setSuresSeules(e.target.checked) }),
+          " sûres seulement"),
+        h("span", { className: "bobine-compte" }, `${liste.length} collection${liste.length > 1 ? "s" : ""}`)),
+      liste.map((p) => h(CarteCollection, { key: p.cle, p, ecritures, occupe, encours: !!occupes[p.cle], onCreer, onRefuser })),
+      null);
   }
 
   // ---------------------------------------------------------------------------------------------------------
@@ -678,6 +826,21 @@
       }
     }
 
+    async function creerCollection(p, membres) {
+      setOccupes((o) => Object.assign({}, o, { [p.cle]: true }));
+      try {
+        const args = { mode: "creer_collection", cle: p.cle };
+        if (membres) args.membres = JSON.stringify(membres);
+        const r = await operation(args);
+        dire(r && r.message ? r.message : `« ${p.titre} » fait`);
+        await charger();
+      } catch (e) {
+        dire(`« ${p.titre} » : ${e.message}`, "erreur");
+      } finally {
+        if (vivant.current) setOccupes((o) => Object.assign({}, o, { [p.cle]: false }));
+      }
+    }
+
     async function refuser(p) {
       setOccupes((o) => Object.assign({}, o, { [p.cle]: true }));
       try {
@@ -714,7 +877,11 @@
     }
 
     async function annuler(c) {
-      const quoi = c.cree ? `supprimer le groupe « ${c.nom} »` : `retirer les ${c.scenes_ajoutees.length} scènes ajoutées à « ${c.nom} »`;
+      const collection = c.type === "collection";
+      const quoi = collection
+        ? (c.cree ? `supprimer la collection « ${c.nom} » (et les groupes de film créés pour elle)`
+          : `retirer les ${c.sous_groupes_ajoutes.length} films ajoutés à la collection « ${c.nom} »`)
+        : (c.cree ? `supprimer le groupe « ${c.nom} »` : `retirer les ${c.scenes_ajoutees.length} scènes ajoutées à « ${c.nom} »`);
       if (!window.confirm(`Bobine va ${quoi}. Continuer ?`)) return;
       try {
         const s = await operation({ mode: "annuler", numero: c.numero });
@@ -764,6 +931,9 @@
     const refusees = (donnees && donnees.refusees) || [];
     const creations = (donnees && donnees.creations) || [];
     const incomplets = (donnees && donnees.incomplets) || [];
+    const collections = (donnees && donnees.collections) || [];
+    const collectionsIncompletes = (donnees && donnees.collections_incompletes) || [];
+    const sources = (resume && resume.collections) || {};
     const sures = propositions.filter((p) => p.sure).length;
     const tousOuverts = !!recherche.trim() || studios.length <= 3;
 
@@ -810,8 +980,9 @@
       { className: "nav nav-tabs bobine-onglets" },
       [
         ["propositions", `Propositions (${propositions.length})`],
+        ["collections", `Collections (${collections.length})`],
         ["refusees", `Refusées (${refusees.length})`],
-        ["incomplets", `Incomplets (${incomplets.length})`],
+        ["incomplets", `Incomplets (${incomplets.length + collectionsIncompletes.length})`],
         ["creees", `Créées par Bobine (${creations.filter((c) => !c.annulee).length})`],
       ].map(([cle, libelle]) =>
         h("li", { className: "nav-item", key: cle },
@@ -856,15 +1027,21 @@
               }))
           : h("div", { className: "bobine-vide" }, resume ? "Rien à proposer." : "Lancer « Recalculer » pour chercher les films.")
       );
+    } else if (onglet === "collections") {
+      corps = h(Collections, { collections, calcule: !!resume, ecritures, occupes,
+        travail, onCreer: creerCollection, onRefuser: refuser, source: sources.source });
     } else if (onglet === "incomplets") {
-      corps = h(Incomplets, { incomplets, calcule: !!resume, ecritures, onLier: lier });
+      // Films absents des collections déjà dans Stash : dans Incomplets, choix de Julien (20/12/2026).
+      corps = h("div", null, h(Incomplets, { incomplets, calcule: !!resume, ecritures, onLier: lier }),
+        h(CollectionsIncompletes, { incompletes: collectionsIncompletes }));
     } else if (onglet === "refusees") {
       corps = refusees.length
         ? h("table", { className: "table table-sm bobine-liste" },
-            h("thead", null, h("tr", null, h("th", null, "Film"), h("th", null, "Studio"), h("th", null, "Refusé le"), h("th", null, ""), h("th", null, ""))),
+            h("thead", null, h("tr", null, h("th", null, "Film ou collection"), h("th", null, "Studio"), h("th", null, "Refusé le"), h("th", null, ""), h("th", null, ""))),
             h("tbody", null, refusees.map((r) =>
               h("tr", { key: r.cle },
-                h("td", null, r.titre), h("td", null, r.studio), h("td", null, date(r.date)),
+                h("td", null, r.titre, r.type === "collection" ? h("span", null, " ", pastille("collection", "info")) : null),
+                h("td", null, r.studio), h("td", null, date(r.date)),
                 h("td", null, r.encore_proposee ? "" : pastille("plus dans le calcul", "neutre")),
                 h("td", { className: "text-right" },
                   h("button", { className: "btn btn-secondary btn-sm", onClick: () => nePlusRefuser(r) }, "Ne plus refuser"))))))
@@ -879,7 +1056,9 @@
                 h("td", null, c.numero),
                 h("td", null, c.annulee ? c.nom : h(Link, { to: `/groups/${c.groupe_id}` }, c.nom)),
                 h("td", null, c.studio || ""),
-                h("td", null, `${c.cree ? "créé" : "complété"}, ${c.scenes_ajoutees.length} scène${c.scenes_ajoutees.length > 1 ? "s" : ""}`
+                h("td", null, (c.type === "collection"
+                  ? `collection ${c.cree ? "créée" : "complétée"}, ${c.sous_groupes_ajoutes.length} film${c.sous_groupes_ajoutes.length > 1 ? "s" : ""}`
+                  : `${c.cree ? "créé" : "complété"}, ${c.scenes_ajoutees.length} scène${c.scenes_ajoutees.length > 1 ? "s" : ""}`)
                   + (c.origine ? ` (${c.origine})` : "")),
                 h("td", null, date(c.date)),
                 h("td", { className: "text-right" },

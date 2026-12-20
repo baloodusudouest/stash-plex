@@ -1,6 +1,6 @@
 name: Bobine
-description: Propose de ranger en Groupes les scènes d'un même film (« Part N », « Scene N », GEVI, fiche IAFD), film entier en tête. Page « Regroupements » (bouton bobine dans la barre de Stash) pour créer, refuser ou annuler.
-version: 1.2.3
+description: Propose de ranger en Groupes les scènes d'un même film et les films d'une même collection (Whisparr) (« Part N », « Scene N », GEVI, fiche IAFD), film entier en tête. Page « Regroupements » (bouton bobine dans la barre de Stash) pour créer, refuser ou annuler.
+version: 1.3.0
 url: https://github.com/baloodusudouest/stash-plex
 exec:
   - python3
@@ -16,6 +16,14 @@ settings:
     displayName: Autoriser les écritures
     description: Décoché, Bobine ne fait que calculer. Coché, la page « Regroupements » et les tâches « créer » et « annuler » peuvent écrire dans Stash (sauvegarde de la base avant la première écriture).
     type: BOOLEAN
+  whisparr_url:
+    displayName: Adresse de Whisparr
+    description: "Pour les collections de films : adresse de Whisparr vue depuis Stash, ex. http://adresse-du-nas:6969. Vide : pas de collections."
+    type: STRING
+  whisparr_cle:
+    displayName: Clé d'API de Whisparr
+    description: "Whisparr › Settings › General › API Key. Lue seulement par le script (en-tête X-Api-Key), jamais renvoyée à la page. Stash la garde en clair dans sa configuration."
+    type: STRING
   essai:
     displayName: Film à créer (essai)
     description: Titre d'un film du dernier calcul (ou sa clé « studio|titre » si le titre existe chez deux studios), créé par la tâche « créer le film de l'essai ».
