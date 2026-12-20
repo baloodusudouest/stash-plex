@@ -1,0 +1,16 @@
+- id: PlexSync
+  name: Plex Sync (stash-plex)
+  metadata:
+    description: "Prévient stash-plex quand une scène change ; stash-plex demande à Plex de relire sa fiche. N'écrit rien dans Stash."
+  version: 2.1.0-1f2daf9
+  date: "2026-12-20 17:23:46"
+  path: PlexSync.zip
+  sha256: e06c9b7017f4384ba42791a18a4b5dc3e9a6c70db7b6e5a9e1b00e110b5097b8
+- id: Bobine
+  name: Bobine
+  metadata:
+    description: "Propose de ranger en Groupes les scènes d'un même film (Part N, Scene N, GEVI, fiche IAFD), film entier en tête, avec une page Regroupements pour créer, refuser ou annuler. Écritures désactivées par défaut."
+  version: 1.4.0-1f2daf9
+  date: "2026-12-20 17:23:46"
+  path: Bobine.zip
+  sha256: beb6b3b90152e94ac83e24dd40aca5551a59776e1746df600960b76f08a394b0
