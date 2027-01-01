@@ -1,5 +1,9 @@
 # Changements
 
+## 0.15.0 — 01/01/2027
+- **Relais de traduction** pour le plugin Générique : `POST /traduire` dépose des textes, `POST /traduire/resultats` rend les traductions, `GET /traduire/etat` donne les modèles (jeton obligatoire). File sur disque, une demande à la fois ; PC éteint : elle attend, sans rien perdre. Les textes d'origine sont effacés une fois traduits ; aucun texte dans le journal.
+- Variables : `STASH_PLEX_OLLAMA_URL`, `STASH_PLEX_OLLAMA_URL_SECOURS`. `/health` : `traductions_en_attente`, `ia_joignable`.
+
 ## 0.14.1 — 01/01/2027
 - Vu par Julien : un tag renommé juste après l'installation de la 0.14.0 ne changeait pas dans Plex. Le premier relevé des noms se fait deux minutes après le démarrage et servait de référence, nouveau nom compris.
 - Une seule fois, au premier passage (y compris après une 0.14.0), stash-plex demande à Plex ses genres et ses acteurs, et fait relire les vidéos qui portent un nom inconnu de Stash. Au-delà de 50 vidéos : la nuit. Les collections ne sont pas touchées par ce rapprochement.

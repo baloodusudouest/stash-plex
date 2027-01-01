@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 import hmac
+import json
 import logging
 import threading
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, Header, HTTPException, Request, Response
+from fastapi.concurrency import run_in_threadpool
 
 from . import __version__
 from .affiche import affiche
@@ -18,6 +20,7 @@ from .nuit import Nuit, lire_heure
 from .photos import Photos
 from .plex import Plex
 from .stash import Stash, StashInjoignable
+from .traducteur import DemandeRefusee, Traducteur
 from .travaux import Etat, Travaux
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
@@ -33,7 +36,8 @@ def _nom_fichier(chemin: str) -> str:
 
 
 def creer_app(reglages: Reglages | None = None, stash: Stash | None = None, plex: Plex | None = None,
-              fil_de_fond: bool = True, photos: Photos | None = None) -> FastAPI:
+              fil_de_fond: bool = True, photos: Photos | None = None,
+              traducteur: Traducteur | None = None) -> FastAPI:
     reglages = reglages or Reglages.depuis_environnement()
     stash = stash or Stash(reglages.stash_url, reglages.stash_cle, cache_secondes=reglages.cache_secondes)
     if plex is None and reglages.plex_actif:
@@ -42,6 +46,7 @@ def creer_app(reglages: Reglages | None = None, stash: Stash | None = None, plex
     etat = Etat()
     memoire = Memoire(reglages.donnees)
     travaux = Travaux(reglages, stash, plex, etat, photos=photos, memoire=memoire)
+    traducteur = traducteur or Traducteur(memoire, [reglages.ollama_url, reglages.ollama_secours])
     nuit = Nuit(stash, lire_heure(reglages.bobine_heure))
 
     def _index_au_demarrage() -> None:
@@ -63,11 +68,14 @@ def creer_app(reglages: Reglages | None = None, stash: Stash | None = None, plex
             travaux.reprendre()
             travaux.demarrer()
             nuit.demarrer()
+            traducteur.demarrer()
         yield
         travaux.arreter()
         nuit.arreter()
+        traducteur.arreter()
 
     app = FastAPI(title="stash-plex", version=__version__, lifespan=vie, docs_url=None, redoc_url=None)
+    app.state.traducteur = traducteur
     app.state.travaux, app.state.etat, app.state.plex, app.state.nuit = travaux, etat, plex, nuit
 
     def _verifier_jeton(jeton: str | None) -> None:
@@ -186,6 +194,44 @@ def creer_app(reglages: Reglages | None = None, stash: Stash | None = None, plex
         _verifier_jeton(x_stash_plex_jeton)
         return {"ok": True, "scenes": travaux.revoir_affiches()}
 
+    # -- traduction (relais vers l'IA du PC, pour le plugin Générique) ------------------------------
+    async def _corps(request: Request) -> dict:
+        octets = b""
+        async for morceau in request.stream():
+            octets += morceau
+            if len(octets) > 8_000_000:
+                raise HTTPException(status_code=413, detail="demande trop grosse")
+        try:
+            corps = json.loads(octets or b"{}")
+        except ValueError:
+            corps = None
+        if not isinstance(corps, dict):
+            raise HTTPException(status_code=400, detail="JSON illisible")
+        return corps
+
+    @app.post("/traduire", status_code=202)
+    async def traduire(request: Request, x_stash_plex_jeton: str | None = Header(default=None)):
+        """Dépose des textes ({cle, modele, consigne, texte, json}) ; traduits en fond, dans l'ordre des modèles."""
+        _verifier_jeton(x_stash_plex_jeton)
+        try:
+            return await run_in_threadpool(traducteur.deposer, (await _corps(request)).get("demandes"))
+        except DemandeRefusee as e:
+            raise HTTPException(status_code=400, detail=str(e)) from None
+
+    @app.post("/traduire/resultats")
+    async def traductions(request: Request, x_stash_plex_jeton: str | None = Header(default=None)):
+        _verifier_jeton(x_stash_plex_jeton)
+        cles = (await _corps(request)).get("cles")
+        return {"resultats": await run_in_threadpool(traducteur.resultats, cles if isinstance(cles, list) else []),
+                "en_attente": traducteur.en_attente(), "ia_joignable": traducteur.joignable}
+
+    @app.get("/traduire/etat")
+    def etat_traduction(x_stash_plex_jeton: str | None = Header(default=None)):
+        _verifier_jeton(x_stash_plex_jeton)
+        modeles = traducteur.modeles()
+        return {"configuree": bool(traducteur.urls), "ia_joignable": traducteur.joignable, "modeles": modeles,
+                "en_attente": traducteur.en_attente()}
+
     # -- suivi --------------------------------------------------------------------------------------------
     @app.get("/health")
     def sante():
@@ -193,6 +239,7 @@ def creer_app(reglages: Reglages | None = None, stash: Stash | None = None, plex
                 "scenes_indexees": len(plex.index) if plex else 0,
                 "noms_stash": len(stash.noms or {}),
                 "file": travaux.taille, "file_nuit": memoire.file_taille("nuit"), "memoire_durable": memoire.durable,
+                "traductions_en_attente": traducteur.en_attente(), "ia_joignable": traducteur.joignable,
                 "a_relire": len(travaux.envoyees), "noms_de_stash": travaux.reperes.dernier if travaux.reperes else {},
                 "fiches_servies": etat.fiches_servies, "erreurs": etat.erreurs}
 

@@ -38,6 +38,7 @@ Voir `docker-compose.exemple.yml`. Variables :
 | `STASH_PLEX_BOBINE_HEURE` | Heure du calcul de nuit du plugin Bobine (tâche « calculer (à blanc) » lancée dans Stash), heure du conteneur ; défaut `03:00`, vide ou `non` : coupé |
 | `STASH_PLEX_DONNEES` | Dossier de la mémoire (file, relevé des noms) ; `/donnees` dans l'image : **à monter en volume**, accessible en écriture au compte du conteneur (10001, ou celui de `user:`) |
 | `STASH_PLEX_NUIT` | Plage d'envoi des gros lots, heure du conteneur ; défaut `01:00-07:00`, vide ou `non` : tout part tout de suite |
+| `STASH_PLEX_OLLAMA_URL`, `_SECOURS` | Adresses de l'IA (Ollama) relayée pour les plugins de Stash (`/traduire`, jeton) ; la seconde sert si la première ne répond pas ; vide : pas de traduction |
 | `STASH_PLEX_NUIT_ECART` | Secondes entre deux scènes la nuit (3) |
 | `STASH_PLEX_LOT_SEUIL` | Nombre de scènes en 5 minutes au-delà duquel c'est un lot (50) |
 | `STASH_PLEX_PREFIXE_FILM` | Préfixe des collections « Film » : groupe de Stash tagué Film par Bobine, et films reconstitués (`Film: `) |

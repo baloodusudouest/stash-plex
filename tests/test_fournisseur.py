@@ -94,7 +94,7 @@ def test_sante_sans_nom(client):
     _, c = client
     corps = c.get("/health").json()
     assert corps["ok"] is True and set(corps) == {"ok", "version", "scenes_indexees", "noms_stash", "file", "file_nuit", "memoire_durable",
-                                                 "a_relire", "noms_de_stash",
+                                                 "a_relire", "noms_de_stash", "traductions_en_attente", "ia_joignable",
                                                  "fiches_servies", "erreurs"}
 
 

@@ -49,6 +49,8 @@ class Reglages:
     donnees: str = ""              # dossier de la mémoire (file, relevé des noms) ; vide : en mémoire seulement
     nuit: str = "01:00-07:00"      # plage d'envoi des gros lots à Plex ; vide ou « non » : tout part tout de suite
     nuit_ecart: float = 3.0        # secondes entre deux scènes, la nuit
+    ollama_url: str = ""           # IA du PC (Ollama), relayée pour les plugins de Stash ; vide : pas de traduction
+    ollama_secours: str = ""       # la même IA par une autre adresse (câble), si la première ne répond pas
     lot_seuil: int = 50            # au-delà, en 5 minutes, les scènes suivantes attendent la nuit
 
     @property
@@ -83,6 +85,8 @@ class Reglages:
             cache_secondes=int(e("STASH_PLEX_CACHE", "300") or 300),
             bobine_heure=e("STASH_PLEX_BOBINE_HEURE", "03:00") or "",
             donnees=e("STASH_PLEX_DONNEES") or "",
+            ollama_url=(e("STASH_PLEX_OLLAMA_URL") or "").rstrip("/"),
+            ollama_secours=(e("STASH_PLEX_OLLAMA_URL_SECOURS") or "").rstrip("/"),
             nuit=e("STASH_PLEX_NUIT", "01:00-07:00") or "",
             nuit_ecart=_nombre(e("STASH_PLEX_NUIT_ECART"), 3.0),
             lot_seuil=int(_nombre(e("STASH_PLEX_LOT_SEUIL"), 50)),
