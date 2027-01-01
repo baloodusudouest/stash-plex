@@ -27,6 +27,7 @@ CREATE INDEX IF NOT EXISTS traductions_file ON traductions (etat, modele, rang);
 MOTIF_CLE = re.compile(r"^[0-9a-f]{16,64}$")
 MOTIF_MODELE = re.compile(r"^[\w.:/-]{1,80}$")
 MAX_DEMANDES, MAX_TEXTE, MAX_ATTENTE = 200, 12000, 20000
+FENETRE_COURTE = 6000     # caractères de la consigne et du texte
 ESSAIS = 3
 ATTENTE_PC = 60.0          # secondes avant de rappeler un PC éteint
 GARDE_JOURS = 60
@@ -131,8 +132,10 @@ class Traducteur:
         if not lignes:
             return False
         cle, modele, consigne, texte, en_json, essais = lignes[0]
-        corps = {"model": modele, "stream": False, "options": {"temperature": 0.2, "num_ctx": 8192},
-                 "messages": [{"role": "system", "content": consigne}, {"role": "user", "content": texte}]}
+        # Fenêtre courte pour un texte court : un modèle de 8 Go tient alors dans la carte graphique du PC (10 Go).
+        fenetre = 4096 if len(consigne) + len(texte) <= FENETRE_COURTE else 8192
+        messages = ([{"role": "system", "content": consigne}] if consigne.strip() else []) + [{"role": "user", "content": texte}]
+        corps = {"model": modele, "stream": False, "options": {"temperature": 0.2, "num_ctx": fenetre}, "messages": messages}
         if en_json:
             corps["format"] = "json"
         debut = time.monotonic()

@@ -1,5 +1,8 @@
 # Changements
 
+## 0.15.1 — 01/01/2027
+- Traductions : sans consigne, aucun message « système » n'est envoyé (TranslateGemma attend un seul message) ; fenêtre de 4 096 jetons pour les textes courts, pour qu'un modèle de 8 Go tienne dans la carte graphique du PC.
+
 ## 0.15.0 — 01/01/2027
 - **Relais de traduction** pour le plugin Générique : `POST /traduire` dépose des textes, `POST /traduire/resultats` rend les traductions, `GET /traduire/etat` donne les modèles (jeton obligatoire). File sur disque, une demande à la fois ; PC éteint : elle attend, sans rien perdre. Les textes d'origine sont effacés une fois traduits ; aucun texte dans le journal.
 - Variables : `STASH_PLEX_OLLAMA_URL`, `STASH_PLEX_OLLAMA_URL_SECOURS`. `/health` : `traductions_en_attente`, `ia_joignable`.

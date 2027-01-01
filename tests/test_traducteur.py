@@ -27,7 +27,7 @@ class FauxOllama:
             return httpx.Response(500)
         if corps["model"] == "absent":
             return httpx.Response(404)
-        return httpx.Response(200, json={"message": {"content": "FR " + corps["messages"][1]["content"]}})
+        return httpx.Response(200, json={"message": {"content": "FR " + corps["messages"][-1]["content"]}})
 
 
 def demande(n, modele="petit:7b", **autres):
@@ -115,3 +115,13 @@ def test_memoire_inutilisable_coupe_seulement_la_traduction(tmp_path):
     assert t.coupee and t.en_attente() == 0 and not t.tour() and t.resultats(["a"]) == {}
     with pytest.raises(DemandeRefusee):
         t.deposer([demande(1)])
+
+
+def test_sans_consigne_un_seul_message_et_fenetre_selon_la_longueur(banc):
+    ia, t = banc
+    t.deposer([demande(1, consigne=""), demande(2, texte="x" * 6000)])
+    while t.tour():
+        pass
+    a, b = (c for _, c in ia.appels)
+    assert [m["role"] for m in a["messages"]] == ["user"] and a["options"]["num_ctx"] == 4096
+    assert [m["role"] for m in b["messages"]] == ["system", "user"] and b["options"]["num_ctx"] == 8192
