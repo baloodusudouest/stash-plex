@@ -24,6 +24,7 @@ CREATE TABLE IF NOT EXISTS file (
 CREATE TABLE IF NOT EXISTS reperes (
   genre TEXT NOT NULL, id TEXT NOT NULL, nom TEXT NOT NULL, parent_id TEXT NOT NULL DEFAULT '',
   parent_nom TEXT NOT NULL DEFAULT '', favori INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (genre, id));
+CREATE TABLE IF NOT EXISTS marques (nom TEXT PRIMARY KEY);
 CREATE TABLE IF NOT EXISTS retraits (scene TEXT NOT NULL, titre TEXT NOT NULL, PRIMARY KEY (scene, titre));
 """
 
@@ -121,7 +122,7 @@ class Memoire:
         return {(g, i): {"nom": n, "parent_id": pi, "parent_nom": pn, "favori": bool(f)} for g, i, n, pi, pn, f in lignes}
 
     def valider(self, releve: dict[tuple[str, str], dict], retraits: list[tuple[str, str]], nature: str,
-                scenes: list[str]) -> None:
+                scenes: list[str], marque: str = "") -> None:
         """Enregistre d'un seul coup le nouveau relevé, les collections à retirer (scène, titre) et les scènes à
         actualiser : une coupure au milieu ne peut pas faire oublier un changement. Lève une erreur si le disque
         refuse : la comparaison sera refaite."""
@@ -135,6 +136,13 @@ class Memoire:
                                   [(s, cle_titre(t)) for s, t in retraits])
             self.base.executemany("INSERT OR IGNORE INTO file (nature, scene, rang) VALUES (?, ?, ?)",
                                   [(nature, s, rang + n * 1e-4) for n, s in enumerate(scenes)])
+            if marque:
+                self.base.execute("INSERT OR IGNORE INTO marques VALUES (?)", (marque,))
+
+    def marque(self, nom: str) -> bool:
+        """Vrai si ce travail unique a déjà été fait (enregistré avec son résultat par `valider`)."""
+        with self._verrou:
+            return self.base.execute("SELECT 1 FROM marques WHERE nom = ?", (nom,)).fetchone() is not None
 
     # -- collections à retirer ------------------------------------------------------------------
     def retraits(self, scene: str) -> set[str]:

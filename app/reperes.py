@@ -16,6 +16,8 @@ from .memoire import cle_titre
 
 journal = logging.getLogger("stash-plex.reperes")
 GENRES = ("tag", "studio", "performer")
+FILTRES = (("tag", "genre"), ("performer", "actor"))    # fiche de Stash → filtre de Plex
+RAPPROCHEMENT = "noms de Plex rapprochés de Stash"
 
 
 @dataclass
@@ -75,22 +77,46 @@ class Reperes:
         for genre in GENRES:
             if any(g == genre for g, _ in avant) and not any(g == genre for g, _ in releve):
                 raise ValueError(f"Stash ne rend plus aucun {genre} : comparaison refusée")
-        if not avant:
-            self.memoire.valider(releve, [], "actualiser", [])
-            self.dernier = {"premier": True, "fiches": len(releve)}
-            journal.info("premier relevé des noms de Stash : %d fiches", len(releve))
-            return []
-        c = comparer(avant, releve, self.reglages)
+        c = comparer(avant, releve, self.reglages)               # premier relevé : rien à comparer
         scenes, retraits = self._scenes(c, alias) if c else ([], [])
+        rapprocher = not self.memoire.marque(RAPPROCHEMENT)
+        perimes = 0
+        if rapprocher:
+            # Une seule fois : un nom changé avant le premier relevé est déjà la référence. Plex, lui, garde l'ancien.
+            inconnus = self._perimees_dans_plex(releve)
+            perimes = len(inconnus)
+            scenes = self._ranger(set(scenes) | inconnus)
         en_nuit = nuit_si(len(scenes))
         self.dernier = {"renommes": {g: len(v) for g, v in c.renommes.items()}, "supprimes": len(c.supprimes),
                         "reseaux": len(c.reseaux), "scenes": len(scenes), "nuit": bool(scenes and en_nuit)}
-        if c:
-            journal.info("changements dans Stash : %s", self.dernier)
+        if not avant:
+            self.dernier["premier"] = True
+        if rapprocher:
+            self.dernier["perimees_dans_plex"] = perimes
+        if c or rapprocher:
+            journal.info("noms de Stash (%d fiches) : %s", len(releve), self.dernier)
         if self.reglages.lecture_seule:                       # rien n'est consommé : ce sera fait une fois l'écriture permise
+            if not avant:
+                self.memoire.valider(releve, [], "actualiser", [])
             return []
-        self.memoire.valider(releve, retraits, "nuit" if en_nuit else "actualiser", scenes)
+        self.memoire.valider(releve, retraits, "nuit" if en_nuit else "actualiser", scenes,
+                             marque=RAPPROCHEMENT if rapprocher else "")
         return [] if en_nuit else scenes
+
+    def _ranger(self, scenes: set[str]) -> list[str]:
+        connues = self.plex.index
+        return sorted((s for s in scenes if s in connues), key=lambda s: (len(s), s))
+
+    def _perimees_dans_plex(self, releve: dict[tuple[str, str], dict]) -> set[str]:
+        """Scènes dont Plex montre un genre ou un acteur qui n'existe plus dans Stash. Relecture seulement : les
+        collections ne sont pas touchées, rien ne dit qui a posé une collection au nom inconnu."""
+        res: set[str] = set()
+        for genre, filtre in FILTRES:
+            vivants = {v["nom"].strip().casefold() for (g, _), v in releve.items() if g == genre}
+            inconnus = {n for n in self.plex.noms_connus(filtre) if n.strip().casefold() not in vivants}
+            if inconnus:
+                res |= self.plex.scenes_par_noms(filtre, inconnus)
+        return res
 
     def _scenes(self, c: Changements, alias: dict) -> tuple[list[str], list[tuple[str, str]]]:
         """(scènes à actualiser, collections à retirer : (scène, titre)). Les retraits sont les vidéos qui SONT dans
@@ -112,9 +138,8 @@ class Reperes:
             trouvees |= du_site
             retraits |= {(s, titre) for s in self.plex.scenes_de_collection(titre) & du_site}
         # Supprimés sans suite : Plex dit lui-même quelles vidéos portent encore le nom.
-        for genre, filtre in (("tag", "genre"), ("performer", "actor")):
+        for genre, filtre in FILTRES:
             if orphelins[genre]:
                 trouvees |= self.plex.scenes_par_noms(filtre, orphelins[genre])
         trouvees |= {s for s, _ in retraits}
-        connues = self.plex.index
-        return sorted((s for s in trouvees if s in connues), key=lambda s: (len(s), s)), sorted(retraits)
+        return self._ranger(trouvees), sorted(retraits)

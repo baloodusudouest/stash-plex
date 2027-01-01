@@ -193,6 +193,7 @@ def creer_app(reglages: Reglages | None = None, stash: Stash | None = None, plex
                 "scenes_indexees": len(plex.index) if plex else 0,
                 "noms_stash": len(stash.noms or {}),
                 "file": travaux.taille, "file_nuit": memoire.file_taille("nuit"), "memoire_durable": memoire.durable,
+                "a_relire": len(travaux.envoyees), "noms_de_stash": travaux.reperes.dernier if travaux.reperes else {},
                 "fiches_servies": etat.fiches_servies, "erreurs": etat.erreurs}
 
     @app.get("/status")

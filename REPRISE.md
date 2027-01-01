@@ -5,6 +5,7 @@
 ## 0.14.0 (01/01/2027) : fondations de Générique
 - `app/memoire.py` (SQLite) : file sur disque, relevé des noms, collections à retirer par scène. `app/reperes.py` : comparaison des noms. `app/travaux.py` : `actualiser` (lot ou isolé), `traiter_nuit`, `fiche_servie` (seul endroit où une scène quitte le disque), relances.
 - **Jamais essayé en vrai** : renommage réel d'un tag et d'un studio vu dans Plex (les anciens genres sont-ils remplacés ?), filtres `genre` et `actor` de l'API Plex, disparition d'une collection vidée, droits du volume `/donnees`, durée du relevé complet (limite 30 s), fenêtre de nuit.
+- 0.14.1 : rapprochement unique Plex → Stash (`_perimees_dans_plex`), pour les noms changés avant le premier relevé. Une collection « Site: » / « Studio: » d'un nom changé avant ce relevé n'est pas retirée.
 - Limites : une pochette posée à la main sur une collection renommée n'est pas reprise par la nouvelle ; un favori retiré garde sa collection (comme avant).
 - Le plugin Générique aura son propre dépôt (`baloodusudouest/generique`, choix de Julien). Suite : étape 0b (calcul à blanc, traductions d'essai, lexique).
 

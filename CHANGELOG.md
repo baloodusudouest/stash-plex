@@ -1,5 +1,11 @@
 # Changements
 
+## 0.14.1 — 01/01/2027
+- Vu par Julien : un tag renommé juste après l'installation de la 0.14.0 ne changeait pas dans Plex. Le premier relevé des noms se fait deux minutes après le démarrage et servait de référence, nouveau nom compris.
+- Une seule fois, au premier passage (y compris après une 0.14.0), stash-plex demande à Plex ses genres et ses acteurs, et fait relire les vidéos qui portent un nom inconnu de Stash. Au-delà de 50 vidéos : la nuit. Les collections ne sont pas touchées par ce rapprochement.
+- `/health` : `a_relire` (demandées à Plex, pas encore relues) et `noms_de_stash` (résultat de la dernière comparaison : des nombres, aucun nom).
+- Tests : 2 de plus.
+
 ## 0.14.0 et PlexSync 2.2.0 — 01/01/2027
 Fondations du plugin Générique (étape 0a ; dossier et arbitrages : projet Claude `claude/generique-dossier.md`, `-conseil.md`).
 - **Noms changés dans Stash** : tag, studio ou performer renommé, fusionné, supprimé, site changé de réseau. Stash n'envoie « Scene.Update » dans aucun de ces cas, et rien du tout pour une fusion de performers. stash-plex compare les noms à son dernier relevé (signal de PlexSync, puis chaque heure) et fait relire les seules scènes touchées. Le premier relevé ne touche à rien.

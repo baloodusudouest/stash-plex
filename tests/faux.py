@@ -183,6 +183,7 @@ class FauxPlex:
         self.membres: dict[str, list[str]] = {}        # clé de collection → éléments, dans l'ordre
         self.tri: dict[str, str] = {}                  # clé de collection → collectionSort
         self.genres: dict[str, list[str]] = {}         # nom de genre → éléments Plex qui le portent encore
+        self.acteurs: dict[str, list[str]] = {}        # nom d'acteur → éléments Plex
         self.en_panne = False
         self.titres_tri: dict[str, str] = {}           # clé de collection → titre de tri
 
@@ -195,7 +196,11 @@ class FauxPlex:
             return httpx.Response(200, json={"MediaContainer": {"Directory": [
                 {"key": str(n), "title": g} for n, g in enumerate(self.genres, 1)]}})
         if chemin == "/library/sections/3/actor":
-            return httpx.Response(200, json={"MediaContainer": {"Directory": []}})
+            return httpx.Response(200, json={"MediaContainer": {"Directory": [
+                {"key": str(n), "title": g} for n, g in enumerate(self.acteurs, 1)]}})
+        if chemin == "/library/sections/3/all" and "actor" in params:
+            cles = list(self.acteurs.values())[int(params["actor"]) - 1]
+            return httpx.Response(200, json={"MediaContainer": {"Metadata": [{"ratingKey": k} for k in cles]}})
         if chemin == "/library/sections/3/all" and "genre" in params:
             cles = list(self.genres.values())[int(params["genre"]) - 1]
             return httpx.Response(200, json={"MediaContainer": {"Metadata": [{"ratingKey": k} for k in cles]}})

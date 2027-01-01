@@ -82,6 +82,37 @@ def test_tag_non_favori_renomme_actualise_ses_scenes(banc):
     assert t.memoire.retraits_nombre() == 0                            # pas favori : aucune collection à retirer
 
 
+def test_nom_change_avant_le_premier_releve(tmp_path):
+    """Vu par Julien le 01/01/2027 : tag renommé juste après l'installation de la 0.14.0, rien ne bougeait dans Plex.
+    Plex lui-même dit quels noms n'existent plus dans Stash."""
+    stash = FauxStash([scene(str(i), f"f{i}.mp4") for i in (1, 2, 3)])
+    stash.releve = releve()
+    plex = FauxPlex({"101": "1", "102": "2", "103": "3"})
+    plex.genres = {"Ancien Nom": ["101"], "tag un": ["101", "102", "103"]}
+    plex.acteurs = {"Personne Sept": ["102"], "Ancienne Personne": ["103"]}
+    app, _ = fabriquer(stash, plex, films=False, donnees=str(tmp_path))
+    app.state.plex.construire_index()
+    t = app.state.travaux
+    assert t.verifier_reperes() == 2
+    t.traiter_dus(INFINI)
+    assert rafraichies(plex) == ["101", "103"]
+    plex.appels.clear()
+    assert t.verifier_reperes() == 0                                  # une seule fois
+    assert not any(a[1].endswith(("/genre", "/actor")) for a in plex.appels)
+
+
+def test_rapprochement_aussi_apres_une_mise_a_jour_depuis_la_0_14_0(banc):
+    """Le relevé de la 0.14.0 existe déjà, avec le nouveau nom : le rapprochement se fait quand même une fois."""
+    _, plex, _, _, t = banc()
+    with t.memoire.base:
+        t.memoire.base.execute("DELETE FROM marques")
+    plex.genres = {"Ancien Nom": ["102"]}
+    plex.en_panne = True
+    assert t.verifier_reperes() == 0                                  # Plex arrêté : rien de coché
+    plex.en_panne = False
+    assert t.verifier_reperes() == 1
+
+
 def test_reseau_renomme_retire_l_ancienne_collection(banc):
     stash, plex, app, c, t = banc()
     a_la_main = plex.collections["Studio: Ma Sélection"] = "4990"

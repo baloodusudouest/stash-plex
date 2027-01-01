@@ -201,6 +201,11 @@ class Plex:
                 cles |= {str(e["ratingKey"]) for e in self.enfants(str(c["ratingKey"]))}
         return self._scenes_des_elements(cles)
 
+    def noms_connus(self, filtre: str) -> set[str]:
+        """Tous les genres (« genre ») ou acteurs (« actor ») présents dans les bibliothèques de stash-plex."""
+        return {str(v.get("title") or "") for section in self._sections()
+                for v in self._get(f"/library/sections/{section}/{filtre}", {"type": 1}).get("Directory") or []} - {""}
+
     def scenes_par_noms(self, filtre: str, noms: set[str]) -> set[str]:
         """Scènes dont l'élément porte encore un de ces genres (« genre ») ou acteurs (« actor ») dans Plex. La liste
         complète n'est lue qu'une fois par section."""
