@@ -12,6 +12,15 @@ def _vrai(valeur: str | None) -> bool:
     return (valeur or "").strip().lower() in {"1", "true", "oui", "yes", "on"}
 
 
+def _nombre(valeur: str | None, defaut: float) -> float:
+    """« 3 », « 3.5 » ou « 3,5 » ; vide, négatif ou illisible : la valeur par défaut, jamais un démarrage manqué."""
+    try:
+        n = float((valeur or "").strip().replace(",", "."))
+        return n if n > 0 else defaut
+    except ValueError:
+        return defaut
+
+
 @dataclass(frozen=True)
 class Reglages:
     stash_url: str = ""            # ex. http://adresse-de-stash:9999
@@ -37,6 +46,10 @@ class Reglages:
     delai_regroupement: float = 10.0   # secondes avant d'actualiser une scène modifiée
     cache_secondes: int = 300
     bobine_heure: str = "03:00"    # calcul de nuit du plugin Bobine (heure du conteneur) ; vide ou « non » : coupé
+    donnees: str = ""              # dossier de la mémoire (file, relevé des noms) ; vide : en mémoire seulement
+    nuit: str = "01:00-07:00"      # plage d'envoi des gros lots à Plex ; vide ou « non » : tout part tout de suite
+    nuit_ecart: float = 3.0        # secondes entre deux scènes, la nuit
+    lot_seuil: int = 50            # au-delà, en 5 minutes, les scènes suivantes attendent la nuit
 
     @property
     def plex_actif(self) -> bool:
@@ -69,4 +82,8 @@ class Reglages:
             delai_regroupement=float(e("STASH_PLEX_DELAI", "10") or 10),
             cache_secondes=int(e("STASH_PLEX_CACHE", "300") or 300),
             bobine_heure=e("STASH_PLEX_BOBINE_HEURE", "03:00") or "",
+            donnees=e("STASH_PLEX_DONNEES") or "",
+            nuit=e("STASH_PLEX_NUIT", "01:00-07:00") or "",
+            nuit_ecart=_nombre(e("STASH_PLEX_NUIT_ECART"), 3.0),
+            lot_seuil=int(_nombre(e("STASH_PLEX_LOT_SEUIL"), 50)),
         )

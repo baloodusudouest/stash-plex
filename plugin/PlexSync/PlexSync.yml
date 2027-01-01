@@ -1,6 +1,6 @@
 name: Plex Sync (stash-plex)
-description: Prévient stash-plex quand une scène ou un groupe change ; stash-plex demande à Plex de relire les fiches. N'écrit rien dans Stash.
-version: 2.1.0
+description: Prévient stash-plex quand une scène, un groupe, un tag, un studio ou un performer change ; stash-plex demande à Plex de relire les fiches. N'écrit rien dans Stash.
+version: 2.2.0
 url: https://github.com/baloodusudouest/stash-plex
 exec:
   - python3
@@ -26,3 +26,13 @@ hooks:
       - Group.Create.Post
       - Group.Update.Post
       - Group.Destroy.Post
+  - name: Tag, studio ou performer modifié
+    description: "Renommé, fusionné, supprimé ou changé de réseau : stash-plex compare les noms et actualise dans Plex les scènes touchées."
+    triggeredBy:
+      - Tag.Update.Post
+      - Tag.Merge.Post
+      - Tag.Destroy.Post
+      - Studio.Update.Post
+      - Studio.Destroy.Post
+      - Performer.Update.Post
+      - Performer.Destroy.Post

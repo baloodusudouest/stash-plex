@@ -13,6 +13,7 @@ from . import __version__
 from .affiche import affiche
 from .config import IDENTIFIANT, Reglages
 from .fiche import conteneur, fiche, scene_de_cle
+from .memoire import Memoire
 from .nuit import Nuit, lire_heure
 from .photos import Photos
 from .plex import Plex
@@ -39,7 +40,8 @@ def creer_app(reglages: Reglages | None = None, stash: Stash | None = None, plex
         plex = Plex(reglages.plex_url, reglages.plex_jeton, reglages.lecture_seule)
     photos = photos or Photos(stash, actif=reglages.photos_acteurs)
     etat = Etat()
-    travaux = Travaux(reglages, stash, plex, etat, photos=photos)
+    memoire = Memoire(reglages.donnees)
+    travaux = Travaux(reglages, stash, plex, etat, photos=photos, memoire=memoire)
     nuit = Nuit(stash, lire_heure(reglages.bobine_heure))
 
     def _index_au_demarrage() -> None:
@@ -58,6 +60,7 @@ def creer_app(reglages: Reglages | None = None, stash: Stash | None = None, plex
     async def vie(_app: FastAPI):
         if fil_de_fond:
             threading.Thread(target=_index_au_demarrage, daemon=True).start()
+            travaux.reprendre()
             travaux.demarrer()
             nuit.demarrer()
         yield
@@ -120,8 +123,9 @@ def creer_app(reglages: Reglages | None = None, stash: Stash | None = None, plex
         if not scene:
             raise HTTPException(status_code=404, detail="scène absente de Stash")
         etat.fiches_servies += 1
-        travaux.poser(sid)
-        return conteneur([fiche(scene, reglages, photos.pour_scene(scene))])
+        reponse = conteneur([fiche(scene, reglages, photos.pour_scene(scene))])
+        travaux.fiche_servie(sid)
+        return reponse
 
     @app.get("/library/metadata/{rating_key}/extras")
     def extras(rating_key: str):
@@ -168,6 +172,14 @@ def creer_app(reglages: Reglages | None = None, stash: Stash | None = None, plex
         n = travaux.groupe_modifie(str(groupe_id), ids, existe)
         return {"ok": True, "groupe": groupe_id, "scenes": n, "dans": reglages.delai_regroupement}
 
+    @app.post("/stash/reperes/verifier", status_code=202)
+    def verifier_reperes(x_stash_plex_jeton: str | None = Header(default=None)):
+        """Tag, studio ou performer modifié, fusionné ou supprimé dans Stash : les noms sont comparés au dernier
+        relevé 30 s après le dernier signal, et les scènes touchées sont actualisées dans Plex."""
+        _verifier_jeton(x_stash_plex_jeton)
+        travaux.demander_reperes()
+        return {"ok": True}
+
     @app.post("/stash/affiches/revoir", status_code=202)
     def revoir_affiches(x_stash_plex_jeton: str | None = Header(default=None)):
         """Après un changement de dessin : revoit toutes les affiches sans attendre Plex (une par seconde)."""
@@ -180,7 +192,8 @@ def creer_app(reglages: Reglages | None = None, stash: Stash | None = None, plex
         return {"ok": True, "version": __version__,
                 "scenes_indexees": len(plex.index) if plex else 0,
                 "noms_stash": len(stash.noms or {}),
-                "file": travaux.taille, "fiches_servies": etat.fiches_servies, "erreurs": etat.erreurs}
+                "file": travaux.taille, "file_nuit": memoire.file_taille("nuit"), "memoire_durable": memoire.durable,
+                "fiches_servies": etat.fiches_servies, "erreurs": etat.erreurs}
 
     @app.get("/status")
     def statut(x_stash_plex_jeton: str | None = Header(default=None)):
@@ -197,6 +210,10 @@ def creer_app(reglages: Reglages | None = None, stash: Stash | None = None, plex
                                    "trouvees": sum(1 for v in photos.cache.values() if v[1]),
                                    "demandes": photos.demandes, "echecs": photos.echecs},
                 "bobine_nuit": nuit.etat(),
+                "memoire": {"durable": memoire.durable, "raison": memoire.raison,
+                            "file_nuit": memoire.file_taille("nuit"), "plage": reglages.nuit if travaux.plage else None,
+                            "retraits_en_attente": memoire.retraits_nombre()},
+                "noms_de_stash": travaux.reperes.dernier if travaux.reperes else {},
                 "ecritures": list(plex.ecritures[-50:]) if plex else []}
 
     return app

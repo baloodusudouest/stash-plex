@@ -2,6 +2,12 @@
 
 À lire en premier. La référence de l'installation réelle est le coffre « Maison » (privé), note « stash-plex ».
 
+## 0.14.0 (01/01/2027) : fondations de Générique
+- `app/memoire.py` (SQLite) : file sur disque, relevé des noms, collections à retirer par scène. `app/reperes.py` : comparaison des noms. `app/travaux.py` : `actualiser` (lot ou isolé), `traiter_nuit`, `fiche_servie` (seul endroit où une scène quitte le disque), relances.
+- **Jamais essayé en vrai** : renommage réel d'un tag et d'un studio vu dans Plex (les anciens genres sont-ils remplacés ?), filtres `genre` et `actor` de l'API Plex, disparition d'une collection vidée, droits du volume `/donnees`, durée du relevé complet (limite 30 s), fenêtre de nuit.
+- Limites : une pochette posée à la main sur une collection renommée n'est pas reprise par la nouvelle ; un favori retiré garde sa collection (comme avant).
+- Le plugin Générique aura son propre dépôt (`baloodusudouest/generique`, choix de Julien). Suite : étape 0b (calcul à blanc, traductions d'essai, lexique).
+
 ## Plugin Bobine (05/12/2026)
 - Dossier et arbitrages : projet Claude `claude/bobine-dossier.md`, `claude/bobine-conseil.md` ; note du coffre « stash-plex » (section Bobine) et décision « 2026-12-05 — Bobine – groupes de films dans Stash ».
 - 0.1.0 (calcul à blanc) **lancé sur le vrai Stash le 05/12** : 10 158 scènes, 568 films (Part N 561, IAFD 7, film entier 21), 17 min 37 s ; StashDB sans champ de film, ThePornDB 403, GEVI 0/28 par le scraper de scène.

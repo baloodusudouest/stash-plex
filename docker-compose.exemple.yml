@@ -15,4 +15,7 @@ services:
       - STASH_PLEX_JETON=<long jeton aléatoire, le même dans le plugin PlexSync>
       - STASH_PLEX_LECTURE_SEULE=0
       - STASH_PLEX_BOBINE_HEURE=03:00    # calcul de nuit du plugin Bobine ; vide : coupé
+      - STASH_PLEX_NUIT=01:00-07:00      # gros lots envoyés à Plex pendant cette plage ; vide : tout de suite
+    volumes:
+      - ./stash-plex:/donnees            # file et relevé des noms ; le dossier doit appartenir au compte 10001
     restart: unless-stopped

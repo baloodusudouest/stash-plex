@@ -117,14 +117,16 @@ class Plex:
         self._noter(f"{len(noms)} collection(s) posée(s) sur la scène {scene_id}")
         return True
 
-    def collections_element(self, scene_id: str) -> list[str]:
-        """Collections actuellement posées sur l'élément de la scène (vide si Plex ne répond pas)."""
+    def collections_element(self, scene_id: str, strict: bool = False) -> list[str]:
+        """Collections actuellement posées sur l'élément de la scène (vide si Plex ne répond pas ; `strict` : erreur)."""
         e = self.element(scene_id, reconstruire=False)
         if e is None:
             return []
         try:
             meta = (self._get(f"/library/metadata/{e[0]}").get("Metadata") or [{}])[0]
         except Exception:
+            if strict:
+                raise
             return []
         return [str(c.get("tag")) for c in meta.get("Collection") or [] if c.get("tag")]
 
@@ -183,6 +185,33 @@ class Plex:
     def collections_section(self, section: str) -> list[dict]:
         """Toutes les collections d'une section (titre, titre de tri, clé)."""
         return self._get(f"/library/sections/{section}/collections").get("Metadata") or []
+
+    def _sections(self) -> list[str]:
+        return sorted({section for _, section in list(self.index.values())})
+
+    def _scenes_des_elements(self, cles: set[str]) -> set[str]:
+        return {sid for sid, (cle, _) in list(self.index.items()) if cle in cles}
+
+    def scenes_de_collection(self, titre: str) -> set[str]:
+        """Scènes de Stash dont l'élément est encore dans la collection de ce titre."""
+        cles: set[str] = set()
+        for section in self._sections():
+            c = self.collection(section, titre)
+            if c:
+                cles |= {str(e["ratingKey"]) for e in self.enfants(str(c["ratingKey"]))}
+        return self._scenes_des_elements(cles)
+
+    def scenes_par_noms(self, filtre: str, noms: set[str]) -> set[str]:
+        """Scènes dont l'élément porte encore un de ces genres (« genre ») ou acteurs (« actor ») dans Plex. La liste
+        complète n'est lue qu'une fois par section."""
+        cles, voulus = set(), {n.casefold() for n in noms}
+        for section in self._sections():
+            valeurs = self._get(f"/library/sections/{section}/{filtre}", {"type": 1}).get("Directory") or []
+            for v in valeurs:
+                if str(v.get("title") or "").casefold() in voulus and str(v.get("key") or "").isdigit():
+                    mc = self._get(f"/library/sections/{section}/all", {"type": 1, filtre: str(v["key"])})
+                    cles |= {str(e["ratingKey"]) for e in mc.get("Metadata") or []}
+        return self._scenes_des_elements(cles)
 
     def trier_collection(self, section: str, cle: str, titre_tri: str, titre: str) -> bool:
         """Pose le titre de tri (caché) d'une collection et le verrouille."""

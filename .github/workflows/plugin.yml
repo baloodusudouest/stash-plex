@@ -40,7 +40,7 @@ jobs:
             } >> sortie/index.yml
           }
           paquet PlexSync "Plex Sync (stash-plex)" \
-            "Prévient stash-plex quand une scène change ; stash-plex demande à Plex de relire sa fiche. N'écrit rien dans Stash." \
+            "Prévient stash-plex quand une scène, un groupe, un tag, un studio ou un performer change ; stash-plex demande à Plex de relire les fiches. N'écrit rien dans Stash." \
             PlexSync.yml PlexSync.py
           paquet Bobine "Bobine" \
             "Propose de ranger en Groupes les scènes d'un même film (Part N, Scene N, GEVI, fiche IAFD), film entier en tête, avec une page Regroupements pour créer, refuser ou annuler. Écritures désactivées par défaut." \

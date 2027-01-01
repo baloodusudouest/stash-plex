@@ -67,6 +67,18 @@ REQ_TAGS_FAVORIS = (
 )
 
 
+# Relevé des noms (app/reperes.py) : tout ce dont le nom sert dans Plex.
+REQ_RELEVE = (
+    "query Releve { findTags(filter: {per_page: -1}) { tags { id name aliases favorite } }"
+    " findStudios(filter: {per_page: -1}) { studios { id name aliases parent_studio { id name } } }"
+    " findPerformers(filter: {per_page: -1}) { performers { id name alias_list favorite } } }"
+)
+REQ_SCENES_DES_FICHES = (
+    "query ScenesDesFiches($f: SceneFilterType) { findScenes(scene_filter: $f, filter: {per_page: -1})"
+    " { scenes { id } } }"
+)
+
+
 _SPECIAUX = re.compile(r"([.*+?^${}()|\[\]\\])")
 
 
@@ -277,6 +289,29 @@ class Stash:
         choisi = min(rangs)[2] if rangs else ""
         self.cache.ecrire(cle, choisi)
         return choisi or None
+
+    def releve(self) -> tuple[dict[tuple[str, str], dict], dict[tuple[str, str], list[str]]]:
+        """Noms actuels des tags, studios et performers, et leurs alias : {(genre, id): …}, {(genre, id): [alias]}."""
+        d = self.requete(REQ_RELEVE)
+        fiches, alias = {}, {}
+        for genre, racine, liste, champ in (("tag", "findTags", "tags", "aliases"),
+                                            ("studio", "findStudios", "studios", "aliases"),
+                                            ("performer", "findPerformers", "performers", "alias_list")):
+            for x in (d.get(racine) or {}).get(liste) or []:
+                parent = x.get("parent_studio") or {}
+                cle = (genre, str(x["id"]))
+                fiches[cle] = {"nom": str(x.get("name") or ""), "parent_id": str(parent.get("id") or ""),
+                               "parent_nom": str(parent.get("name") or ""), "favori": bool(x.get("favorite"))}
+                alias[cle] = [str(a) for a in x.get(champ) or []]
+        return fiches, alias
+
+    def scenes_des_fiches(self, genre: str, ids: list[str], profondeur: int = 0) -> list[str]:
+        """Scènes qui portent au moins une de ces fiches (profondeur 1 : les studios enfants aussi)."""
+        critere: dict = {"value": ids, "modifier": "INCLUDES"}
+        if genre != "performer":                          # seul le filtre des performers n'a pas de profondeur
+            critere["depth"] = profondeur
+        d = self.requete(REQ_SCENES_DES_FICHES, {"f": {genre + "s": critere}})
+        return [str(s["id"]) for s in (d.get("findScenes") or {}).get("scenes") or []]
 
     def oublier(self, scene_id: str) -> None:
         self.cache.valeurs.pop(f"scene:{scene_id}", None)

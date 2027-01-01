@@ -10,8 +10,10 @@ Remplace l'ancien agent `StashPlexAgent.bundle`, qui repose sur le système d'ag
 - **Photos des performers** : Plex n'affiche que des images publiques ; stash-plex demande la photo aux stash-box configurées dans Stash (StashDB, puis ThePornDB) avec les clés de Stash. Un performer sans lien vers une stash-box reste sans photo.
 - **Affiche** : la capture de la scène, entière, au centre d'un fond flou tiré d'elle-même, au format 2:3 (Plex affiche les bibliothèques Films en hauteur), avec le logo du réseau en haut et celui du site en bas.
 - **Pochettes des collections** : Site = mosaïque de ses scènes + son logo ; Studio (réseau) = logos de ses sites + son logo ; performer favori = sa photo.
-- **Collections**, posées par l'API locale de Plex (champ verrouillé, jamais retirées) : `Site: <studio>`, `Studio: <studio parent ou studio>`, `Performer: <nom>` pour les performers **favoris** de Stash (avec leur photo en pochette), `<nom>` pour les tags **favoris**.
+- **Collections**, posées par l'API locale de Plex (champ verrouillé) : `Site: <studio>`, `Studio: <studio parent ou studio>`, `Performer: <nom>` pour les performers **favoris** de Stash (avec leur photo en pochette), `<nom>` pour les tags **favoris**.
 - **Films reconstitués** (en pause, `STASH_PLEX_FILMS=1`) : les scènes « Titre Part 1 », « Titre Part 2 »… d'un même studio — ou une scène dont la fiche IAFD porte un autre titre que le sien — forment la collection `Film: Titre`, illustrée par la couverture du film entier s'il est dans le dossier `movies`, sinon par TMDB, sinon par ThePornDB (titre identique seulement). Le film entier rejoint la collection, en tête, suivi des parties dans l'ordre de leur numéro.
+- **Noms changés** : un tag, un studio ou un performer renommé, fusionné ou supprimé, ou un site changé de réseau, ne déclenche aucun signal « scène modifiée » dans Stash. stash-plex compare donc les noms à son dernier relevé (sur un signal de PlexSync, et chaque heure), fait relire à Plex les seules scènes touchées, et retire de ces vidéos l'ancienne collection. Une collection faite ensuite à la main sous le même nom n'est pas touchée.
+- **Gros lots la nuit** : une modification isolée part tout de suite ; au-delà de 50 scènes en 5 minutes, les suivantes attendent la nuit (`STASH_PLEX_NUIT`). Une scène n'est oubliée qu'une fois sa fiche relue par Plex.
 - **Stash injoignable** : réponse 503 à Plex, jamais une fiche vide.
 - **Lecture seule vers Stash** : aucune mutation GraphQL.
 
@@ -34,6 +36,10 @@ Voir `docker-compose.exemple.yml`. Variables :
 | `STASH_PLEX_FILMS` | `1` : regroupement des films (collections `Film: …`) ; défaut `0` (en pause) |
 | `STASH_PLEX_TMDB_CLE` | Clé v3 de TMDB pour les jaquettes des films reconstitués ; vide : TMDB n'est pas interrogé |
 | `STASH_PLEX_BOBINE_HEURE` | Heure du calcul de nuit du plugin Bobine (tâche « calculer (à blanc) » lancée dans Stash), heure du conteneur ; défaut `03:00`, vide ou `non` : coupé |
+| `STASH_PLEX_DONNEES` | Dossier de la mémoire (file, relevé des noms) ; `/donnees` dans l'image : **à monter en volume**, accessible en écriture au compte du conteneur (10001, ou celui de `user:`) |
+| `STASH_PLEX_NUIT` | Plage d'envoi des gros lots, heure du conteneur ; défaut `01:00-07:00`, vide ou `non` : tout part tout de suite |
+| `STASH_PLEX_NUIT_ECART` | Secondes entre deux scènes la nuit (3) |
+| `STASH_PLEX_LOT_SEUIL` | Nombre de scènes en 5 minutes au-delà duquel c'est un lot (50) |
 | `STASH_PLEX_PREFIXE_FILM` | Préfixe des collections « Film » : groupe de Stash tagué Film par Bobine, et films reconstitués (`Film: `) |
 | `STASH_PLEX_PREFIXE_SCENES` | Préfixe des collections « Scènes » : groupe de scènes qui ne forment pas un film (`Scènes: `) |
 | `STASH_PLEX_PREFIXE_COLLECTION` | Préfixe des collections de films de Bobine (suites de films, `Collection: `) |

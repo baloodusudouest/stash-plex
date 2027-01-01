@@ -7,7 +7,9 @@ import logging
 import threading
 import time
 from collections import deque
+from datetime import datetime
 
+import httpx
 from PIL import Image
 
 from .affiche import VERSION as VERSION_AFFICHE
@@ -16,11 +18,23 @@ from .config import Reglages
 from .fiche import (adresse_iafd, collections_rangees, groupes_de_scene, normaliser, numero_partie,
                     prefixes_de_groupes, rang_par_prefixe, titre_de_base, titre_de_tri)
 from .jaquettes import Jaquettes
+from .memoire import Memoire, cle_titre
+from .nuit import dans_plage, lire_plage
 from .plex import Plex
-from .stash import Stash
+from .reperes import Reperes
+from .stash import Stash, StashInjoignable
 
 journal = logging.getLogger("stash-plex.travaux")
 ESSAIS_POSE = 6          # 30 s, 1, 2, 4, 8 min : le temps que Plex crée l'élément (bascule d'une grosse bibliothèque)
+PERSISTANTES = ("actualiser", "poser")   # natures gardées sur disque jusqu'à ce qu'elles soient faites
+FENETRE_LOT = 300.0      # secondes : au-delà de lot_seuil scènes différentes dans ce temps, c'est un lot
+DELAI_REPERES = 30.0     # secondes après le dernier signal avant de comparer les noms (une série = une comparaison)
+ATTENTE_REPERES = 600.0  # une série sans fin n'empêche pas la comparaison plus longtemps
+PERIODE_REPERES = 3600.0  # comparaison d'office (fusion de performers : Stash ne prévient pas)
+ESSAIS_NUIT = 5
+ESSAIS_PANNE = 20        # nouvel essai après 1, 2, 4… puis 60 minutes : environ 16 heures de panne
+DELAI_RELANCE = 1800.0   # Plex a accepté l'actualisation mais n'a pas relu la fiche : on redemande
+ESSAIS_RELANCE = 5
 DELAI_VERIFICATION = 120.0   # après une fiche, Plex finit sa propre actualisation : on revérifie l'affiche choisie
 
 
@@ -41,9 +55,16 @@ class Etat:
         journal.info("correspondance douteuse : %s", texte)
 
 
+def est_panne(e: Exception) -> bool:
+    """Service arrêté ou jeton refusé (rien à reprocher à la scène), par opposition à une scène qui échoue seule."""
+    return isinstance(e, (httpx.TransportError, StashInjoignable)) or \
+        (isinstance(e, httpx.HTTPStatusError) and (e.response.status_code >= 500 or e.response.status_code in (401, 403)))
+
+
 class Travaux:
     def __init__(self, reglages: Reglages, stash: Stash, plex: Plex | None, etat: Etat,
-                 jaquettes: Jaquettes | None = None, photos=None):
+                 jaquettes: Jaquettes | None = None, photos=None,
+                 memoire: Memoire | None = None, horloge=datetime.now):
         self.reglages = reglages
         self.stash = stash
         self.plex = plex
@@ -67,20 +88,57 @@ class Travaux:
         self.tris_faits: set[str] = set()
         self.en_attente: dict[tuple[str, str], tuple[float, int]] = {}   # (nature, scène) → (échéance, essai)
         self.affiches_envoyees: dict[str, str] = {}                      # scène → capture déjà envoyée
+        self.memoire = memoire or Memoire()
+        self.horloge = horloge
+        self.plage = lire_plage(reglages.nuit)
+        self.envoyees: set[str] = set()                      # actualisation acceptée par Plex, fiche pas encore relue
+        self.recentes: dict[str, float] = {}                 # scène → dernière demande (pour reconnaître un lot)
+        self.nuit_suivante = 0.0                             # pas de scène de nuit avant cet instant
+        self.reperes = Reperes(reglages, stash, plex, self.memoire) if plex else None
+        self.reperes_le: float | None = None                 # prochaine comparaison des noms
+        self.reperes_demande: float | None = None            # premier signal de la série en cours
         self._verrou = threading.Lock()
         self._arret = threading.Event()
         self._fil: threading.Thread | None = None
 
     # -- demandes -----------------------------------------------------------------------
     def actualiser(self, scene_id: str) -> None:
-        """Regroupe : plusieurs demandes pour une même scène = une seule actualisation."""
+        """Regroupe : plusieurs demandes pour une même scène = une seule actualisation. Une modification isolée part
+        tout de suite ; au-delà de `lot_seuil` scènes en 5 minutes, les suivantes attendent la nuit."""
+        maintenant = time.monotonic()
         with self._verrou:
-            self.en_attente[("actualiser", scene_id)] = (time.monotonic() + self.reglages.delai_regroupement, 0)
+            self.recentes = {s: t for s, t in self.recentes.items() if maintenant - t < FENETRE_LOT}
+            self.recentes[scene_id] = maintenant
+            lot = bool(self.plage) and len(self.recentes) > self.reglages.lot_seuil \
+                and ("actualiser", scene_id) not in self.en_attente
+        if lot and self.memoire.file_mettre("nuit", [scene_id]):
+            self.stash.oublier(scene_id)
+        else:
+            self._actualiser_bientot([scene_id])
+
+    def _actualiser_bientot(self, scenes: list[str]) -> None:
+        with self._verrou:
+            self.memoire.file_mettre("actualiser", scenes)
+            for sid in scenes:
+                self.envoyees.discard(sid)                  # une fiche relue avant ce nouvel envoi ne compte pas
+                self.en_attente[("actualiser", sid)] = (time.monotonic() + self.reglages.delai_regroupement, 0)
+        for sid in scenes:                                  # la fiche sera relue maintenant : plus rien à faire la nuit
+            self.memoire.file_oter("nuit", sid)
 
     def poser(self, scene_id: str, delai: float = 5.0, essai: int = 0) -> None:
         with self._verrou:
+            self.memoire.file_mettre("poser", [scene_id])
             if ("poser", scene_id) not in self.en_attente or essai:
                 self.en_attente[("poser", scene_id)] = (time.monotonic() + delai, essai)
+
+    def fiche_servie(self, scene_id: str) -> None:
+        """Plex vient de relire la fiche : la demande est enfin faite, il reste à poser les collections."""
+        self.poser(scene_id)
+        with self._verrou:
+            if scene_id in self.envoyees:
+                self.envoyees.discard(scene_id)
+                self.en_attente.pop(("relance", scene_id), None)
+                self.memoire.file_oter("actualiser", scene_id)
 
     def verifier_affiche(self, scene_id: str, delai: float = DELAI_VERIFICATION) -> None:
         with self._verrou:
@@ -100,7 +158,7 @@ class Travaux:
 
     @property
     def taille(self) -> int:
-        return len(self.en_attente)
+        return sum(1 for nature, _ in list(self.en_attente) if nature != "relance")
 
     # -- exécution ------------------------------------------------------------------------
     def traiter_dus(self, maintenant: float | None = None) -> int:
@@ -111,8 +169,8 @@ class Travaux:
                 self.en_attente.pop(cle, None)
         for _, (nature, sid), essai in dus:
             try:
-                if nature == "actualiser":
-                    self._actualiser(sid)
+                if nature in ("actualiser", "relance"):
+                    self._actualiser(sid, essai + 1 if nature == "relance" else 0)
                 elif nature == "affiche":
                     self._affiche(sid, envoyer=False)
                 elif nature == "revoir":
@@ -133,13 +191,133 @@ class Travaux:
                     self._poser(sid, essai)
             except Exception as e:   # une scène en échec ne bloque pas les autres
                 self.etat.erreur(f"{nature} scène {sid} : {e}")
+                if nature in (*PERSISTANTES, "relance"):
+                    self._reessayer("poser" if nature == "poser" else "actualiser", sid, essai)
+                continue
+            if nature == "poser":
+                with self._verrou:
+                    if (nature, sid) not in self.en_attente:
+                        self.memoire.file_oter(nature, sid)
         return len(dus)
 
-    def _actualiser(self, sid: str) -> None:
+    def _reessayer(self, nature: str, sid: str, essai: int) -> None:
+        """Échec (Plex ou Stash arrêté…) : la scène reste sur disque et sera refaite, de plus en plus tard."""
+        with self._verrou:
+            if (nature, sid) in self.en_attente:             # redemandée entre-temps
+                return
+            if essai + 1 < ESSAIS_PANNE:
+                self.en_attente[(nature, sid)] = (time.monotonic() + min(60.0 * 2 ** min(essai, 10), 3600.0), essai + 1)
+                return
+            self.memoire.file_oter(nature, sid)
+        self.etat.douteuse(f"scène {sid} : {nature} abandonné après {ESSAIS_PANNE} essais")
+
+    def reprendre(self) -> int:
+        """Au démarrage : ce qui était en cours à l'arrêt précédent est repris, étalé (Plex démarre parfois aussi)."""
+        n = 0
+        depart = time.monotonic() + 60.0
+        for nature in PERSISTANTES:
+            for sid in self.memoire.file_lire(nature):
+                with self._verrou:
+                    self.en_attente.setdefault((nature, sid), (depart + n * 1.0, 0))
+                n += 1
+        if n:
+            journal.info("%d travail(s) repris après le redémarrage", n)
+        return n
+
+    def traiter_nuit(self, maintenant: float | None = None) -> bool:
+        """Une scène de la file de nuit, pendant la plage (une toutes les `nuit_ecart` secondes). Rend True si une
+        scène a été traitée. Plex absent : on attend dix minutes, rien n'est perdu."""
+        maintenant = time.monotonic() if maintenant is None else maintenant
+        if not self.plex or maintenant < self.nuit_suivante:
+            return False
+        if self.plage and not dans_plage(self.horloge(), self.plage):
+            return False
+        sid = self.memoire.file_premiere("nuit")
+        if sid is None:
+            return False
+        self.nuit_suivante = maintenant + self.reglages.nuit_ecart
+        try:
+            self.stash.oublier(sid)
+            self.stash.scene(sid)                            # Stash arrêté : Plex ne recevrait qu'une erreur 503
+            self.memoire.file_mettre("actualiser", [sid])    # gardée jusqu'à ce que Plex ait relu la fiche
+            self._actualiser(sid)
+        except Exception as e:
+            panne = est_panne(e)
+            self.memoire.file_oter("actualiser", sid)
+            essais = self.memoire.file_repousser("nuit", sid, compter=not panne)
+            if panne:
+                self.nuit_suivante = maintenant + 600.0
+            self.etat.erreur(f"nuit, scène {sid} : {e}")
+            if essais >= ESSAIS_NUIT:
+                self.memoire.file_oter("nuit", sid)
+                self.etat.douteuse(f"scène {sid} : abandonnée après {ESSAIS_NUIT} nuits ou essais")
+            return True
+        self.memoire.file_oter("nuit", sid)
+        return True
+
+    # -- noms changés dans Stash --------------------------------------------------------------
+    def demander_reperes(self) -> None:
+        """Signal de PlexSync (tag, studio ou performer modifié) : une série de signaux = une comparaison."""
+        maintenant = time.monotonic()
+        with self._verrou:
+            if self.reperes_demande is None:
+                self.reperes_demande = maintenant
+            self.reperes_le = min(maintenant + DELAI_REPERES, self.reperes_demande + ATTENTE_REPERES)
+
+    def verifier_reperes(self) -> int:
+        """Compare les noms de Stash au dernier relevé ; rend le nombre de scènes envoyées tout de suite."""
+        with self._verrou:
+            self.reperes_demande = None
+            self.reperes_le = time.monotonic() + PERIODE_REPERES
+        if not self.reperes:
+            return 0
+        if not self.plex.index:                              # index Plex pas encore prêt : on ne conclut rien
+            with self._verrou:
+                self.reperes_le = time.monotonic() + 120.0
+            return 0
+        try:
+            scenes = self.reperes.verifier(lambda n: bool(self.plage) and n > self.reglages.lot_seuil)
+        except Exception as e:
+            with self._verrou:                               # rien n'a été enregistré : nouvel essai dans 10 min
+                self.reperes_le = time.monotonic() + 600.0
+            self.etat.erreur(f"comparaison des noms de Stash : {e}")
+            return 0
+        if self.reperes.dernier.get("scenes"):
+            self.stash.cache.valeurs.clear()                 # fiches gardées avec les anciens noms
+        if scenes:
+            self._actualiser_bientot(scenes)
+        return len(scenes)
+
+    def _actualiser(self, sid: str, essai: int = 0) -> None:
+        """Demande à Plex de relire la fiche. « Accepté » n'est pas « relu » (503 si Stash ou stash-plex redémarre) :
+        la scène quitte le disque quand la fiche est servie (`fiche_servie`), sinon elle est redemandée."""
         self.stash.oublier(sid)
         self.affiches_envoyees.pop(sid, None)
-        if self.plex and not self.plex.actualiser(sid):
-            self.etat.douteuse(f"scène {sid} modifiée dans Stash mais absente de Plex")
+        motif = ""
+        if essai > ESSAIS_RELANCE:
+            motif = f"scène {sid} : Plex n'a pas relu la fiche après {ESSAIS_RELANCE} relances"
+        else:
+            with self._verrou:
+                self.envoyees.add(sid)                       # avant l'envoi : Plex peut répondre tout de suite
+            try:
+                trouvee = bool(self.plex) and self.plex.actualiser(sid)
+            except Exception:
+                with self._verrou:
+                    self.envoyees.discard(sid)
+                raise
+            if trouvee and not self.reglages.lecture_seule:
+                with self._verrou:
+                    if sid in self.envoyees:
+                        self.en_attente[("relance", sid)] = (time.monotonic() + DELAI_RELANCE * 2 ** min(essai, 3), essai)
+                return
+            if self.plex and not trouvee:
+                motif = f"scène {sid} modifiée dans Stash mais absente de Plex"
+        with self._verrou:
+            self.envoyees.discard(sid)
+            if ("actualiser", sid) not in self.en_attente:
+                self.memoire.file_oter("actualiser", sid)
+        if motif:
+            self.etat.douteuse(motif)
 
     def _poser(self, sid: str, essai: int) -> None:
         if not self.plex:
@@ -161,6 +339,8 @@ class Travaux:
         anciennes = self._a_retirer(scene, voulues)
         if anciennes:
             self.plex.retirer_collections(sid, anciennes)
+        if not self.reglages.lecture_seule:
+            self.memoire.retraits_faits(sid)
         section_scene = self.plex.element(sid, reconstruire=False)[1]
         groupes = groupes_de_scene(scene, self.reglages, self._representant)
         for g in groupes:                                   # mémoire groupe → scènes (D4 du 20/12/2026)
@@ -412,18 +592,21 @@ class Travaux:
         « Film: » tiré du titre de la scène (versions 0.4 à 0.8). Une collection faite à la main sous un autre nom
         n'est jamais touchée ; la comparaison ignore la casse et les espaces (I1 d'Ultron)."""
         prefixes = prefixes_de_groupes(self.reglages)
-        voulues_n = {normaliser(v) for v in voulues}
-        candidates = [c for c in self.plex.collections_element(str(scene["id"]))
-                      if c.startswith(prefixes) and normaliser(c) not in voulues_n]
+        voulues_n, voulues_t = {normaliser(v) for v in voulues}, {cle_titre(v) for v in voulues}
+        # Tag, studio ou performer renommé, fusionné ou changé de réseau (01/01/2027) : seulement les titres notés
+        # pour cette scène au moment du changement, et une seule fois.
+        perimes = self.memoire.retraits(str(scene["id"]))
+        posees = self.plex.collections_element(str(scene["id"]), strict=bool(perimes))
+        res = [c for c in posees if cle_titre(c) in perimes and cle_titre(c) not in voulues_t]
+        candidates = [c for c in posees if c.startswith(prefixes) and normaliser(c) not in voulues_n and c not in res]
         if not candidates:
-            return []
+            return res
         try:
             connus = self.stash.noms_de_groupes() | self.noms_retires
         except Exception:
-            return []
+            return res
         titre = scene.get("title") or ""
         anciens = {normaliser(x) for x in (titre, titre_de_base(titre) or "") if x}
-        res = []
         for c in candidates:
             prefixe = next(p for p in prefixes if c.startswith(p))
             suffixe = normaliser(c[len(prefixe):])
@@ -585,8 +768,16 @@ class Travaux:
 
     def _boucle(self) -> None:
         derniere_nuit = time.time()
+        with self._verrou:
+            self.reperes_le = self.reperes_le or time.monotonic() + 120.0
         while not self._arret.wait(0.5):
-            self.traiter_dus()
+            try:
+                self.traiter_dus()
+                self.traiter_nuit()
+                if self.reperes_le is not None and time.monotonic() >= self.reperes_le:
+                    self.verifier_reperes()
+            except Exception as e:                           # mémoire illisible, disque plein : le fil continue
+                self.etat.erreur(f"fil de fond : {e}")
             if time.time() - self.stash.noms_construits_a > 1800:   # noms de Stash : toutes les 30 min
                 try:
                     self.stash.construire_noms()

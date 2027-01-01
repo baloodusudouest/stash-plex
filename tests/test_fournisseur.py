@@ -93,7 +93,8 @@ def test_garde_fou_mutation():
 def test_sante_sans_nom(client):
     _, c = client
     corps = c.get("/health").json()
-    assert corps["ok"] is True and set(corps) == {"ok", "version", "scenes_indexees", "noms_stash", "file", "fiches_servies", "erreurs"}
+    assert corps["ok"] is True and set(corps) == {"ok", "version", "scenes_indexees", "noms_stash", "file", "file_nuit", "memoire_durable",
+                                                 "fiches_servies", "erreurs"}
 
 
 def test_images_fermees_sans_adresse(faux_stash, faux_plex):

@@ -1,5 +1,18 @@
 # Changements
 
+## 0.14.0 et PlexSync 2.2.0 — 01/01/2027
+Fondations du plugin Générique (étape 0a ; dossier et arbitrages : projet Claude `claude/generique-dossier.md`, `-conseil.md`).
+- **Noms changés dans Stash** : tag, studio ou performer renommé, fusionné, supprimé, site changé de réseau. Stash n'envoie « Scene.Update » dans aucun de ces cas, et rien du tout pour une fusion de performers. stash-plex compare les noms à son dernier relevé (signal de PlexSync, puis chaque heure) et fait relire les seules scènes touchées. Le premier relevé ne touche à rien.
+- **Anciennes collections** « Site: », « Studio: », « Performer: » et tags favoris retirées des vidéos qui s'y trouvaient au moment du changement, une seule fois ; une collection faite ensuite à la main n'est pas touchée.
+- **Gros lots la nuit** : au-delà de 50 scènes en 5 minutes, les suivantes attendent 01:00-07:00 (une toutes les 3 secondes). Une modification isolée part tout de suite.
+- **File sur disque** (`/donnees`, à monter en volume) : rien n'est perdu quand Plex, Stash ou stash-plex redémarre ; une scène n'est oubliée qu'une fois sa fiche relue par Plex, et redemandée sinon.
+- `/health` : `file_nuit`, `memoire_durable` (faux si le volume manque). `/status` : `memoire`, `noms_de_stash`. `POST /stash/reperes/verifier` (jeton).
+- Variables facultatives : `STASH_PLEX_NUIT`, `STASH_PLEX_NUIT_ECART`, `STASH_PLEX_LOT_SEUIL`, `STASH_PLEX_DONNEES`.
+- **PlexSync 2.2.0** : signale aussi les tags, studios et performers.
+- Revue d'Ultron, corrigé avant livraison : scènes perdues si Plex était arrêté, collection faite à la main retirée à tort, fiche acceptée mais jamais relue, disque plein qui empêchait de servir une fiche, liste des acteurs relue des centaines de fois.
+- Ordre : l'image 0.14.0 d'abord, PlexSync 2.2.0 ensuite.
+- Tests : 29 de plus.
+
 ## 0.13.0, plugin Bobine 1.4.0 et PlexSync 2.1.0 — 20/12/2026
 Demande de Julien : dans Plex, distinguer studios, sites, collections, films et regroupements de scènes (dossier et arbitrages : projet Claude `claude/bobine-collections-dossier.md`, `-conseil.md`).
 - **Bobine 1.4.0** :

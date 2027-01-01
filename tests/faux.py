@@ -47,6 +47,7 @@ class FauxStash:
         self.scenes = scenes or []
         self.requetes: list[str] = []
         self.en_panne = False
+        self.releve: dict[str, list[dict]] | None = None   # {"tags", "studios", "performers"} (relevé des noms)
         self.iafd: dict[str, str] = {}                 # adresse IAFD → titre de la fiche (scraper IAFD de Stash)
 
     def _filtrer(self, f: dict) -> list[dict]:
@@ -60,6 +61,14 @@ class FauxStash:
         corps = json.loads(requete.content)
         texte, var = corps["query"], corps.get("variables") or {}
         self.requetes.append(texte)
+        if "query Releve" in texte:
+            v = self.releve or {"tags": [], "studios": [], "performers": []}
+            return httpx.Response(200, json={"data": {"findTags": {"tags": v["tags"]},
+                                                      "findStudios": {"studios": v["studios"]},
+                                                      "findPerformers": {"performers": v["performers"]}}})
+        if "ScenesDesFiches" in texte:
+            return httpx.Response(200, json={"data": {"findScenes": {"scenes": [
+                {"id": s["id"]} for s in self.scenes if _porte(s, var["f"])]}}})
         if "NomsDeFichiers" in texte:
             page = var.get("p", 1)
             morceau = self.scenes[(page - 1) * 1000: page * 1000]
@@ -127,6 +136,19 @@ class FauxStash:
         return httpx.Response(400, json={"errors": [{"message": "inconnu"}]})
 
 
+def _porte(s: dict, f: dict) -> bool:
+    """Filtre de Stash 0.32 par fiches ; le filtre des performers refuse « depth », comme le vrai schéma."""
+    (champ, critere), = f.items()
+    ids = set(critere["value"])
+    if champ == "performers":
+        assert "depth" not in critere
+        return any(p["id"] in ids for p in s["performers"])
+    if champ == "tags":
+        return any(t["id"] in ids for t in s["tags"])
+    st = s.get("studio") or {}
+    return st.get("id") in ids or (critere["depth"] >= 1 and (st.get("parent_studio") or {}).get("id") in ids)
+
+
 def _regex_go(motif: str) -> re.Pattern:
     """Les expressions de Stash (Go) commencent parfois par (?i) : même sens en Python."""
     return re.compile(motif)
@@ -160,11 +182,23 @@ class FauxPlex:
         self.details: dict[str, dict] = {}             # clé Plex → {"title", "file"} (pour les enfants d'une collection)
         self.membres: dict[str, list[str]] = {}        # clé de collection → éléments, dans l'ordre
         self.tri: dict[str, str] = {}                  # clé de collection → collectionSort
+        self.genres: dict[str, list[str]] = {}         # nom de genre → éléments Plex qui le portent encore
+        self.en_panne = False
         self.titres_tri: dict[str, str] = {}           # clé de collection → titre de tri
 
     def __call__(self, requete: httpx.Request) -> httpx.Response:
         chemin, params = requete.url.path, dict(requete.url.params)
         self.appels.append((requete.method, chemin, params))
+        if self.en_panne:
+            raise httpx.ConnectError("Plex arrêté")
+        if chemin == "/library/sections/3/genre":
+            return httpx.Response(200, json={"MediaContainer": {"Directory": [
+                {"key": str(n), "title": g} for n, g in enumerate(self.genres, 1)]}})
+        if chemin == "/library/sections/3/actor":
+            return httpx.Response(200, json={"MediaContainer": {"Directory": []}})
+        if chemin == "/library/sections/3/all" and "genre" in params:
+            cles = list(self.genres.values())[int(params["genre"]) - 1]
+            return httpx.Response(200, json={"MediaContainer": {"Metadata": [{"ratingKey": k} for k in cles]}})
         if requete.method == "GET" and chemin in self.fichiers:
             return httpx.Response(200, content=self.fichiers[chemin], headers={"content-type": "image/jpeg"})
         if chemin == "/library/sections":

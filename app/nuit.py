@@ -31,6 +31,28 @@ def prochaine(maintenant: datetime, heure: tuple[int, int]) -> datetime:
     return cible if cible > maintenant else cible + timedelta(days=1)
 
 
+def lire_plage(texte: str | None) -> tuple[tuple[int, int], tuple[int, int]] | None:
+    """« 01:00-07:00 » → ((1, 0), (7, 0)) ; vide ou « non » → None (pas de file de nuit). Illisible : la plage par
+    défaut, avec un avertissement (sinon les gros lots partiraient en plein jour sans que rien ne le dise)."""
+    t = (texte or "").strip().lower()
+    if t in ("", "non", "0", "off"):
+        return None
+    bouts = re.split(r"\s*[-–—]\s*", t)
+    debut, fin = (lire_heure(bouts[0]), lire_heure(bouts[1])) if len(bouts) == 2 else (None, None)
+    if debut and fin and debut != fin:
+        return debut, fin
+    journal.warning("STASH_PLEX_NUIT illisible (« %s ») : 01:00-07:00 est gardé", texte)
+    return (1, 0), (7, 0)
+
+
+def dans_plage(maintenant: datetime, plage: tuple[tuple[int, int], tuple[int, int]] | None) -> bool:
+    """Vrai pendant la plage, qui peut passer minuit (« 23:00-05:00 »)."""
+    if not plage:
+        return False
+    ici, (debut, fin) = (maintenant.hour, maintenant.minute), plage
+    return debut <= ici < fin if debut < fin else (ici >= debut or ici < fin)
+
+
 class Nuit:
     def __init__(self, stash: Stash, heure: tuple[int, int] | None, horloge=datetime.now):
         self.stash = stash

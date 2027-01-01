@@ -1,4 +1,4 @@
-"""PlexSync 2.1 : prévient stash-plex qu'une scène ou un groupe a changé. Bibliothèque standard seulement.
+"""PlexSync 2.2 : prévient stash-plex qu'une scène, un groupe, un tag, un studio ou un performer a changé. Bibliothèque standard seulement.
 
 Stash lance ce script à chaque Scene.Update.Post, Group.Create.Post et Group.Update.Post (2.1.0 : tag Film / Scènes,
 sous-groupes d'une collection de Bobine) avec, sur l'entrée standard, un JSON
@@ -43,7 +43,11 @@ def reglages(connexion: dict) -> dict:
 
 
 HOOKS = {"Scene.Update.Post": "scene", "Group.Create.Post": "groupe", "Group.Update.Post": "groupe",
-         "Group.Destroy.Post": "groupe"}
+         "Group.Destroy.Post": "groupe",
+         # 2.2.0 : un nom changé ou une fusion ne déclenche jamais Scene.Update ; stash-plex compare lui-même les noms.
+         "Tag.Update.Post": "reperes", "Tag.Merge.Post": "reperes", "Tag.Destroy.Post": "reperes",
+         "Studio.Update.Post": "reperes", "Studio.Destroy.Post": "reperes",
+         "Performer.Update.Post": "reperes", "Performer.Destroy.Post": "reperes"}
 
 
 def prevenir(adresse: str, jeton: str, scene_id: str, genre: str = "scene") -> int:
@@ -53,10 +57,17 @@ def prevenir(adresse: str, jeton: str, scene_id: str, genre: str = "scene") -> i
         return r.status
 
 
+def prevenir_reperes(adresse: str, jeton: str) -> int:
+    req = urllib.request.Request(f"{adresse.rstrip('/')}/stash/reperes/verifier", data=b"", method="POST",
+                                 headers={"X-Stash-Plex-Jeton": jeton})
+    with urllib.request.urlopen(req, timeout=10) as r:
+        return r.status
+
+
 def principal(entree: dict) -> int:
     contexte = (entree.get("args") or {}).get("hookContext") or {}
     genre = HOOKS.get(contexte.get("type") or "")
-    if not genre or not contexte.get("id"):
+    if not genre or (genre != "reperes" and not contexte.get("id")):
         journal("d", "PlexSync : rien à faire")
         return 0
     r = reglages(entree.get("server_connection") or {})
@@ -64,6 +75,10 @@ def principal(entree: dict) -> int:
         journal("w", "PlexSync : adresse ou jeton de stash-plex manquant (Réglages › Plugins)")
         return 0
     try:
+        if genre == "reperes":
+            statut = prevenir_reperes(r["adresse"], r["jeton"])
+            journal("i", f"PlexSync : {contexte['type']} signalé à stash-plex ({statut})")
+            return 0
         if genre == "scene":
             statut = prevenir(r["adresse"], r["jeton"], str(contexte["id"]))
         else:

@@ -42,3 +42,18 @@ def test_previent_un_groupe(monkeypatch):
     for genre in ("Group.Update.Post", "Group.Destroy.Post"):
         plexsync.principal({"server_connection": {}, "args": {"hookContext": {"type": genre, "id": 80}}})
     assert appels == [("http://agent.test", "j", "80", "groupe")] * 2
+
+
+def test_previent_d_un_nom_change(monkeypatch):
+    appels = []
+    monkeypatch.setattr(plexsync, "reglages", lambda c: {"adresse": "http://agent.test", "jeton": "j"})
+    monkeypatch.setattr(plexsync, "prevenir_reperes", lambda *a: appels.append(a) or 202)
+    for genre in ("Tag.Merge.Post", "Studio.Update.Post", "Performer.Destroy.Post"):
+        plexsync.principal({"server_connection": {}, "args": {"hookContext": {"type": genre, "id": 3}}})
+    assert appels == [("http://agent.test", "j")] * 3
+
+
+def test_declencheurs_du_yml_connus_du_script():
+    import re
+    yml = CHEMIN.with_suffix(".yml").read_text()
+    assert set(re.findall(r"- (\w+\.\w+\.Post)", yml)) == set(plexsync.HOOKS)
